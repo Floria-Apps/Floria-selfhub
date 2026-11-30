@@ -7,6 +7,7 @@ pub mod ssrf;
 use auth::login_rate_limiter;
 
 use axum::{
+    http::{HeaderName, HeaderValue},
     routing::{get, post},
     Router,
 };
@@ -22,6 +23,7 @@ use std::io::BufReader;
 use std::sync::Arc;
 use std::thread;
 use tower_http::services::ServeDir;
+use tower_http::set_header::SetResponseHeaderLayer;
 use tower_sessions::cookie::SameSite;
 use tower_sessions::SessionManagerLayer;
 
@@ -157,8 +159,7 @@ pub async fn run() -> Result<(), String> {
             post(auth::login).layer(login_rate_limiter()),
         )
         .route("/api/auth/logout", post(auth::logout))
-        .route("/api/auth/me", get(auth::me))
-        .route("/", get(|| async { "ok" }));
+        .route("/api/auth/me", get(auth::me));
 
     // Rotas protegidas (com auth): services, snapshot, history, poll
     let protected_routes = Router::new()
@@ -185,9 +186,23 @@ pub async fn run() -> Result<(), String> {
             auth::require_auth,
         ));
 
-    // Combinar: session_layer aplica-se a TUDO (outermost)
-    // auth middleware aplica-se apenas às rotas protegidas
-    let app = public_routes
+    // Cabeçalhos de segurança aplicados a todas as respostas. A CSP permite
+    // apenas recursos do próprio host, ícones remotos (https) e a API de
+    // releases do GitHub usada pela checagem de atualização.
+    const CSP: &str = "default-src 'self'; \
+        img-src 'self' data: https:; \
+        style-src 'self' 'unsafe-inline'; \
+        script-src 'self'; \
+        connect-src 'self' https://api.github.com; \
+        font-src 'self' data:; \
+        object-src 'none'; \
+        base-uri 'self'; \
+        frame-ancestors 'none'; \
+        form-action 'self'";
+
+    // O fallback (arquivos estáticos) precisa ser registrado ANTES das layers
+    // de cabeçalhos, senão o ServeDir responde fora delas.
+    let mut app = public_routes
         .merge(protected_routes)
         .layer(session_layer)
         .with_state(state.clone())
@@ -196,7 +211,46 @@ pub async fn run() -> Result<(), String> {
                 std::env::var("SELFHUB_STATIC_DIR").unwrap_or_else(|_| "./dist".to_string()),
             )
             .append_index_html_on_directories(true),
-        );
+        )
+        .layer(SetResponseHeaderLayer::overriding(
+            HeaderName::from_static("content-security-policy"),
+            HeaderValue::from_static(CSP),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            HeaderName::from_static("x-content-type-options"),
+            HeaderValue::from_static("nosniff"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            HeaderName::from_static("x-frame-options"),
+            HeaderValue::from_static("DENY"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            HeaderName::from_static("referrer-policy"),
+            HeaderValue::from_static("no-referrer"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            HeaderName::from_static("permissions-policy"),
+            HeaderValue::from_static(
+                "geolocation=(), microphone=(), camera=(), payment=(), usb=()",
+            ),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            HeaderName::from_static("cross-origin-opener-policy"),
+            HeaderValue::from_static("same-origin"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            HeaderName::from_static("cross-origin-resource-policy"),
+            HeaderValue::from_static("same-origin"),
+        ));
+
+    // HSTS só faz sentido quando o navegador enxerga HTTPS (TLS direto ou
+    // terminado por um proxy configurado com cookie Secure).
+    if tls_enabled || env_flag("SELFHUB_COOKIE_SECURE") {
+        app = app.layer(SetResponseHeaderLayer::overriding(
+            HeaderName::from_static("strict-transport-security"),
+            HeaderValue::from_static("max-age=31536000"),
+        ));
+    }
 
     let bind = std::env::var("SELFHUB_BIND").unwrap_or_else(|_| "0.0.0.0:8080".to_string());
     let addr: std::net::SocketAddr = bind

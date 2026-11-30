@@ -168,6 +168,8 @@ Terminate TLS with whatever proxy you already run (Traefik, Nginx, Caddy, HAProx
 - Consider running behind a VPN (Tailscale, WireGuard) instead of public exposure
 - SSRF protection blocks cloud metadata endpoints (169.254.169.254, `metadata.google.internal`)
 - State-changing requests require a matching `Origin` header (CSRF defense)
+- Every response includes security headers (CSP, `nosniff`, `frame-ancestors`, `Referrer-Policy`, `Permissions-Policy`)
+- HSTS is sent when TLS is enabled directly or `SELFHUB_COOKIE_SECURE=true`
 - Login is rate limited to 5 attempts per minute per client IP (HTTP `429`)
 - Set `SELFHUB_TRUST_PROXY=true` only when a reverse proxy sits in front, so the real client IP is used for rate limiting
 

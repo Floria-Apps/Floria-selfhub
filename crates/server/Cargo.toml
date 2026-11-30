@@ -10,7 +10,7 @@ floria-core = { path = "../core" }
 axum = "0.8"
 tokio = { version = "1", features = ["full"] }
 tower = "0.5"
-tower-http = { version = "0.7", features = ["cors", "fs", "trace", "limit"] }
+tower-http = { version = "0.7", features = ["fs", "set-header"] }
 tower_governor = { version = "0.7", features = ["axum"] }
 governor = "0.8"
 tower-sessions = "0.15"

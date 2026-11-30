@@ -12,6 +12,7 @@ export default tseslint.config(
       '*.config.*',
       '*.d.ts',
       'scripts/**',
+      'public/**',
       'target/**',
       'src-tauri/target/**',
     ],

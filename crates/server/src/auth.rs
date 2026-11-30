@@ -122,11 +122,15 @@ fn origin_ok(headers: &HeaderMap) -> bool {
     let Some(host_header) = headers.get("host").and_then(|value| value.to_str().ok()) else {
         return false;
     };
-    // O header `Host` pode incluir porta e IPv6 entre colchetes.
-    let Ok(expected) = url::Url::parse(&format!("http://{host_header}")) else {
+    // O header `Host` pode incluir porta e IPv6 entre colchetes. Usamos o mesmo
+    // esquema da Origin para normalizar portas padrão (80/443).
+    let Ok(expected) = url::Url::parse(&format!("{}://{host_header}", origin_url.scheme())) else {
         return false;
     };
+    // Host E porta precisam bater: `SameSite=Strict` protege contra outro site,
+    // mas outra porta no mesmo host ainda é same-site e enviaria o cookie.
     expected.host_str() == Some(origin_host)
+        && expected.port_or_known_default() == origin_url.port_or_known_default()
 }
 
 /// Extrai o IP real do cliente.
@@ -264,6 +268,36 @@ mod tests {
         )));
         assert!(!origin_ok(&headers(Some("not a url"), Some("hub.local"))));
         assert!(!origin_ok(&headers(Some("https://hub.local"), None)));
+    }
+
+    #[test]
+    fn rejects_same_host_on_a_different_port() {
+        // Outra porta no mesmo host continua sendo same-site e enviaria o
+        // cookie de sessão, então precisa ser rejeitada.
+        assert!(!origin_ok(&headers(
+            Some("http://hub.local:9999"),
+            Some("hub.local:8080")
+        )));
+        assert!(!origin_ok(&headers(
+            Some("https://hub.local:8443"),
+            Some("hub.local")
+        )));
+    }
+
+    #[test]
+    fn normalizes_default_ports() {
+        assert!(origin_ok(&headers(
+            Some("https://hub.local"),
+            Some("hub.local:443")
+        )));
+        assert!(origin_ok(&headers(
+            Some("http://hub.local"),
+            Some("hub.local:80")
+        )));
+        assert!(origin_ok(&headers(
+            Some("https://hub.local:443"),
+            Some("hub.local")
+        )));
     }
 
     fn forwarded(value: &str) -> HeaderMap {
