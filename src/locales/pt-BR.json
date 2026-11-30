@@ -209,6 +209,7 @@
   "modal.changeType": "Alterar tipo de serviço",
   "modal.change": "Alterar",
   "modal.addDescription": "Selecione um tipo de serviço e informe os detalhes de conexão.",
+  "modal.searchPlaceholder": "Buscar tipos de serviço...",
   "category.media": "Mídia & Entretenimento",
   "category.monitoring": "Monitoramento & Utilitários",
   "category.download": "Clientes de Download",

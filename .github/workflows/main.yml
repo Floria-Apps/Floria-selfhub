@@ -7,6 +7,7 @@ name: Release
 
 permissions:
   contents: write
+  packages: write # needed for GHCR push
 
 jobs:
   linux:
@@ -50,14 +51,15 @@ jobs:
             xdg-utils \
             libgtk-3-dev \
             libssl-dev \
-            libdbus-1-dev
+            libdbus-1-dev \
+            flatpak-builder
 
       - name: Build Tauri
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          args: --bundles appimage,deb,rpm
+          args: --bundles appimage,deb,rpm,flatpak
           tagName: ${{ github.ref_name }}
           releaseName: 'Floria SelfHub ${{ github.ref_name }}'
           releaseBody: |
@@ -67,6 +69,7 @@ jobs:
             - AppImage — portable Linux application
             - Debian package (.deb)
             - RPM package (.rpm)
+            - Flatpak
 
             ### Windows x86_64
             - Windows installer (.exe)
@@ -165,3 +168,39 @@ jobs:
           releaseName: 'Floria SelfHub ${{ github.ref_name }}'
           releaseDraft: false
           prerelease: false
+
+  docker:
+    name: Docker (multi-arch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract version from tag
+        id: vars
+        run: echo "VERSION=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/floria-selfhub:${{ steps.vars.outputs.VERSION }}
+            ghcr.io/${{ github.repository_owner }}/floria-selfhub:latest
+          platforms: linux/amd64,linux/arm64
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

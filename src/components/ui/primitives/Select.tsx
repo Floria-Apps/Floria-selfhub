@@ -1,4 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback, useMemo } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from '@/components/ui/icon';
 import { cn } from '@/lib/m3e/cn';
 
@@ -6,6 +7,7 @@ interface SelectOption<T> {
   value: T;
   label: string;
   icon?: string;
+  iconColor?: string;
   disabled?: boolean;
 }
 
@@ -29,6 +31,8 @@ interface SelectProps<T> {
   required?: boolean;
   searchable?: boolean;
   searchPlaceholder?: string;
+  noResultsText?: string;
+  noOptionsText?: string;
   maxHeight?: number;
 }
 
@@ -45,11 +49,18 @@ export function Select<T>({
   required = false,
   searchable = false,
   searchPlaceholder = 'Search...',
+  noResultsText = 'No results',
+  noOptionsText = 'No options',
   maxHeight = 256,
 }: SelectProps<T>) {
   const [open, setOpen] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
   const [searchQuery, setSearchQuery] = useState('');
+  const [dropdownPosition, setDropdownPosition] = useState<{
+    top: number;
+    left: number;
+    width: number;
+  } | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const optionsRef = useRef<HTMLButtonElement[]>([]);
@@ -67,15 +78,30 @@ export function Select<T>({
     return flat;
   }, [options]);
 
+  const updateDropdownPosition = useCallback(() => {
+    if (triggerRef.current) {
+      const rect = triggerRef.current.getBoundingClientRect();
+      setDropdownPosition({
+        top: rect.bottom + window.scrollY + 6, // mt-1.5 = 6px
+        left: rect.left + window.scrollX,
+        width: rect.width,
+      });
+    }
+  }, []);
+
   const openMenu = useCallback(() => {
     if (disabled) return;
     setOpen(true);
+    // Update position immediately and on next frame for accuracy
+    updateDropdownPosition();
+    requestAnimationFrame(updateDropdownPosition);
     const selectedIndex = flatOptions.findIndex((opt) => opt.value === value);
     setHighlightedIndex(selectedIndex >= 0 ? selectedIndex : 0);
-  }, [disabled, value, flatOptions]);
+  }, [disabled, value, flatOptions, updateDropdownPosition]);
 
   const close = useCallback(() => {
     setOpen(false);
+    setDropdownPosition(null);
   }, []);
 
   // Filter options based on search query
@@ -133,6 +159,18 @@ export function Select<T>({
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [open, close]);
 
+  // Update position on scroll/resize
+  useEffect(() => {
+    if (!open) return;
+    const handleScroll = () => updateDropdownPosition();
+    window.addEventListener('scroll', handleScroll, true);
+    window.addEventListener('resize', handleScroll);
+    return () => {
+      window.removeEventListener('scroll', handleScroll, true);
+      window.removeEventListener('resize', handleScroll);
+    };
+  }, [open, updateDropdownPosition]);
+
   // Scroll highlighted option into view
   useEffect(() => {
     if (open && highlightedIndex >= 0) {
@@ -142,6 +180,91 @@ export function Select<T>({
 
   const selectedOption = flatOptions.find((opt) => opt.value === value);
   const displayLabel = selectedOption?.label ?? placeholder ?? '';
+
+  const dropdownContent = (
+    <div
+      ref={dropdownRef}
+      role="listbox"
+      className="bg-surface-container-high shadow-elevation-2 border-outline-variant fixed z-50 overflow-hidden rounded-2xl border"
+      style={{
+        top: dropdownPosition?.top ?? 0,
+        left: dropdownPosition?.left ?? 0,
+        width: dropdownPosition?.width ?? 'auto',
+        maxHeight: `${maxHeight}px`,
+      }}
+    >
+      {searchable && (
+        <div className="border-outline-variant border-b p-1">
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={searchPlaceholder}
+            className="bg-surface-container focus-visible:focus-ring w-full rounded-xl px-3 py-2 text-sm"
+            autoFocus
+            autoComplete="off"
+          />
+        </div>
+      )}
+      <ul
+        className="overflow-y-auto p-1"
+        style={{ maxHeight: `${maxHeight - (searchable ? 50 : 0)}px` }}
+      >
+        {filteredOptions.length === 0 && (
+          <li className="text-on-surface-variant px-3 py-3 text-center text-sm">
+            {searchable ? noResultsText : noOptionsText}
+          </li>
+        )}
+        {filteredOptions.map((option, index) => (
+          <li key={String(option.value)} role="presentation">
+            {option.group &&
+              index === filteredOptions.findIndex((o) => o.group === option.group) && (
+                <li className="text-on-surface-variant px-3 py-1.5 text-xs font-medium tracking-wide uppercase">
+                  {option.group}
+                </li>
+              )}
+            <button
+              ref={(el) => {
+                optionsRef.current[index] = el as HTMLButtonElement;
+              }}
+              type="button"
+              role="option"
+              aria-selected={option.value === value}
+              aria-disabled={option.disabled || disabled}
+              onClick={() => {
+                if (!option.disabled && !disabled) {
+                  onChange(option.value);
+                  close();
+                }
+              }}
+              onMouseEnter={() => setHighlightedIndex(index)}
+              className={cn(
+                'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors',
+                option.value === value
+                  ? 'bg-secondary-container text-on-secondary-container'
+                  : index === highlightedIndex
+                    ? 'bg-surface-container text-on-surface'
+                    : 'text-on-surface hover:bg-surface-container',
+                option.disabled && 'cursor-not-allowed opacity-50'
+              )}
+            >
+              {option.icon && (
+                <Icon icon={option.icon} size={20} color={option.iconColor} className="shrink-0" />
+              )}
+              <span className="flex-1 truncate">{option.label}</span>
+              {option.value === value && (
+                <Icon
+                  icon="material-symbols:check-rounded"
+                  size={18}
+                  className="text-primary shrink-0"
+                />
+              )}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
 
   return (
     <div className="relative w-full">
@@ -171,7 +294,20 @@ export function Select<T>({
               : 'border-outline-variant bg-surface-container-highest hover:bg-surface-container-high text-on-surface'
         )}
       >
-        <span className={cn('flex-1 truncate', !selectedOption && 'text-on-surface-variant')}>
+        <span
+          className={cn(
+            'flex flex-1 items-center gap-2 truncate',
+            !selectedOption && 'text-on-surface-variant'
+          )}
+        >
+          {selectedOption?.icon && (
+            <Icon
+              icon={selectedOption.icon}
+              size={20}
+              color={selectedOption.iconColor}
+              className="shrink-0"
+            />
+          )}
           {displayLabel}
         </span>
         <Icon
@@ -184,83 +320,8 @@ export function Select<T>({
         />
       </button>
 
-      {open && (
-        <div
-          ref={dropdownRef}
-          role="listbox"
-          className="bg-surface-container-high shadow-elevation-2 border-outline-variant absolute z-50 mt-1.5 w-full overflow-hidden rounded-2xl border"
-          style={{ maxHeight: `${maxHeight}px` }}
-        >
-          {searchable && (
-            <div className="border-outline-variant border-b p-1">
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={searchPlaceholder}
-                className="bg-surface-container focus-visible:focus-ring w-full rounded-xl px-3 py-2 text-sm"
-                autoFocus
-                autoComplete="off"
-              />
-            </div>
-          )}
-          <ul
-            className="overflow-y-auto p-1"
-            style={{ maxHeight: `${maxHeight - (searchable ? 50 : 0)}px` }}
-          >
-            {filteredOptions.length === 0 && (
-              <li className="text-on-surface-variant px-3 py-3 text-center text-sm">
-                {searchable ? 'Sem resultados' : 'Nenhuma opção'}
-              </li>
-            )}
-            {filteredOptions.map((option, index) => (
-              <li key={String(option.value)} role="presentation">
-                {option.group &&
-                  index === filteredOptions.findIndex((o) => o.group === option.group) && (
-                    <li className="text-on-surface-variant px-3 py-1.5 text-xs font-medium tracking-wide uppercase">
-                      {option.group}
-                    </li>
-                  )}
-                <button
-                  ref={(el) => {
-                    optionsRef.current[index] = el as HTMLButtonElement;
-                  }}
-                  type="button"
-                  role="option"
-                  aria-selected={option.value === value}
-                  aria-disabled={option.disabled || disabled}
-                  onClick={() => {
-                    if (!option.disabled && !disabled) {
-                      onChange(option.value);
-                      close();
-                    }
-                  }}
-                  onMouseEnter={() => setHighlightedIndex(index)}
-                  className={cn(
-                    'flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition-colors',
-                    option.value === value
-                      ? 'bg-secondary-container text-on-secondary-container'
-                      : index === highlightedIndex
-                        ? 'bg-surface-container text-on-surface'
-                        : 'text-on-surface hover:bg-surface-container',
-                    option.disabled && 'cursor-not-allowed opacity-50'
-                  )}
-                >
-                  {option.icon && <Icon icon={option.icon} size={20} className="shrink-0" />}
-                  <span className="flex-1 truncate">{option.label}</span>
-                  {option.value === value && (
-                    <Icon
-                      icon="material-symbols:check-rounded"
-                      size={18}
-                      className="text-primary shrink-0"
-                    />
-                  )}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
+      {open && dropdownPosition && createPortal(dropdownContent, document.body)}
+
       {error && helperText && (
         <p className="text-error mt-1.5 text-sm" role="alert">
           {helperText}

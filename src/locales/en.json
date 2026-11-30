@@ -209,6 +209,7 @@
   "modal.changeType": "Change service type",
   "modal.change": "Change",
   "modal.addDescription": "Select a service type and enter the connection details.",
+  "modal.searchPlaceholder": "Search service types...",
   "category.media": "Media & Entertainment",
   "category.monitoring": "Monitoring & Utilities",
   "category.download": "Download Clients",

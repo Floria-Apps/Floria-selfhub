@@ -2,7 +2,15 @@ import { useMemo, useState, useCallback } from 'react';
 import { createAdapter, META } from '@/services/registry';
 import type { ServiceConfig, ServiceType } from '@/services/types';
 import type { Translate } from '@/views/shared/types';
-import { AppButton, TextField, Dialog, Checkbox, SettingRow, AppCallout } from '@/components/ui';
+import {
+  AppButton,
+  TextField,
+  Dialog,
+  Checkbox,
+  SettingRow,
+  AppCallout,
+  Select,
+} from '@/components/ui';
 import { cn } from '@/lib/m3e/cn';
 import { Icon } from '@/components/ui/icon';
 import { isServerMode } from '@/lib/transport';
@@ -71,9 +79,26 @@ function ServiceModalForm({ service, hideAddresses, t, onClose, onSave }: Servic
   const [result, setResult] = useState<TestResult>(null);
   const [reveal, setReveal] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [showTypePicker, setShowTypePicker] = useState(!service);
   const meta = useMemo(() => META[draft.type], [draft.type]);
   const serverMode = isServerMode();
+
+  // Build grouped options for the type Select
+  const typeOptions = useMemo(
+    () =>
+      Object.entries(SERVICE_CATEGORIES).map(([categoryKey, types]) => ({
+        label: t(`category.${categoryKey}`) || CATEGORY_LABELS[categoryKey],
+        options: types.map((type) => {
+          const m = META[type];
+          return {
+            value: type,
+            label: m.label,
+            icon: m.icon,
+            iconColor: m.color,
+          };
+        }),
+      })),
+    [t]
+  );
 
   const update = useCallback(
     <K extends keyof ServiceDraft>(key: K, value: ServiceDraft[K]) =>
@@ -88,7 +113,6 @@ function ServiceModalForm({ service, hideAddresses, t, onClose, onSave }: Servic
       ...(!nameTouched ? { name: META[type].label } : {}),
     }));
     setResult(null);
-    setShowTypePicker(false);
   }
 
   function normalize(): ServiceDraft {
@@ -183,113 +207,20 @@ function ServiceModalForm({ service, hideAddresses, t, onClose, onSave }: Servic
     }
   }
 
-  // Current service type display (when not picking)
-  const currentTypeMeta = META[draft.type];
-
   return (
     <form onSubmit={submit} className="flex flex-col gap-4">
-      {/* Service Type Picker / Display */}
+      {/* Service Type Picker */}
       {!service && (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="text-label-large text-on-surface font-medium">{t('modal.type')}</h3>
-            <AppButton
-              type="button"
-              variant="text"
-              size="small"
-              icon="material-symbols:edit-rounded"
-              onClick={() => setShowTypePicker(true)}
-              aria-label={t('modal.changeType')}
-            />
-          </div>
-
-          {showTypePicker ? (
-            // Visual grid of service types
-            <div className="space-y-4" role="group" aria-label={t('modal.type')}>
-              {Object.entries(SERVICE_CATEGORIES).map(([categoryKey, types]) => (
-                <div key={categoryKey} className="space-y-2">
-                  <p className="text-label-small text-on-surface-variant font-medium tracking-wide uppercase">
-                    {t(`category.${categoryKey}`) || CATEGORY_LABELS[categoryKey]}
-                  </p>
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-                    {types.map((type) => {
-                      const meta = META[type];
-                      const isSelected = draft.type === type;
-                      return (
-                        <button
-                          key={type}
-                          type="button"
-                          role="radio"
-                          aria-checked={isSelected}
-                          aria-label={meta.label}
-                          onClick={() => chooseType(type)}
-                          className={cn(
-                            'relative flex flex-col items-center gap-2 rounded-2xl p-3 transition-all',
-                            'border-2',
-                            isSelected
-                              ? 'bg-primary-container border-primary text-on-primary-container shadow-elevation-1'
-                              : 'bg-surface-container-highest border-outline-variant text-on-surface hover:bg-surface-container-high hover:border-outline',
-                            'focus-visible:ring-primary focus-visible:ring-2 focus-visible:outline-none'
-                          )}
-                        >
-                          <div
-                            className="flex h-10 w-10 items-center justify-center rounded-xl"
-                            style={{ backgroundColor: `${meta.color}20`, color: meta.color }}
-                          >
-                            <Icon icon={meta.icon} size={22} />
-                          </div>
-                          <span className="text-body-small max-w-full truncate text-center font-medium">
-                            {meta.label}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            // Compact selected type display
-            <div
-              className={cn(
-                'flex items-center gap-3 rounded-2xl p-3 transition-colors',
-                'border-primary bg-primary-container text-on-primary-container border-2'
-              )}
-              style={{
-                borderColor: currentTypeMeta.color,
-                backgroundColor: `${currentTypeMeta.color}20`,
-              }}
-            >
-              <div
-                className="flex h-10 w-10 items-center justify-center rounded-xl"
-                style={{ backgroundColor: currentTypeMeta.color, color: 'white' }}
-              >
-                <Icon icon={currentTypeMeta.icon} size={22} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-body-medium truncate font-medium">{currentTypeMeta.label}</p>
-                <p className="text-body-small truncate">{t(currentTypeMeta.description)}</p>
-              </div>
-              <AppButton
-                type="button"
-                variant="tonal"
-                size="small"
-                icon="material-symbols:edit-rounded"
-                onClick={() => setShowTypePicker(true)}
-                aria-label={t('modal.changeType')}
-              >
-                {t('modal.change')}
-              </AppButton>
-            </div>
-          )}
-
-          <p
-            className="text-body-small text-on-surface-variant mt-1"
-            style={{ marginLeft: 'var(--md-sys-spacing-4)' }}
-          >
-            {t(meta.description)}
-          </p>
-        </div>
+        <Select
+          id="service-type"
+          label={t('modal.type')}
+          options={typeOptions}
+          value={draft.type}
+          onChange={chooseType}
+          searchable
+          searchPlaceholder={t('modal.searchPlaceholder')}
+          helperText={t(meta.description)}
+        />
       )}
 
       {/* Basic Fields */}
