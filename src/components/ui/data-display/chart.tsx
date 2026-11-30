@@ -9,9 +9,17 @@ export type ChartContainerProps = {
   className?: string;
   height?: number;
   config?: ChartConfig;
+  /** Accessible description of the chart for screen readers. */
+  ariaLabel?: string;
 };
 
-export function ChartContainer({ children, className, height, config }: ChartContainerProps) {
+export function ChartContainer({
+  children,
+  className,
+  height,
+  config,
+  ariaLabel,
+}: ChartContainerProps) {
   // Inject CSS custom properties from config
   const style = config
     ? {
@@ -27,6 +35,8 @@ export function ChartContainer({ children, className, height, config }: ChartCon
       height={height}
       className={cn('min-h-[280px]', className)}
       style={style}
+      role={ariaLabel ? 'img' : undefined}
+      aria-label={ariaLabel}
     >
       {children}
     </ResponsiveContainer>

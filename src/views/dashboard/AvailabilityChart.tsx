@@ -22,7 +22,7 @@ const chartConfig: ChartConfig = {
 
 type StatusKey = 'ok' | 'warn' | 'bad';
 
-const formatTime = (at: string) => {
+const formatTime = (at: number | string | Date) => {
   const date = new Date(at);
   return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 };
@@ -95,7 +95,11 @@ const AvailabilityChart = memo(function AvailabilityChart({ points, t }: Availab
       </div>
 
       <div className="bg-surface-container/40 rounded-2xl px-2 pt-2">
-        <ChartContainer config={chartConfig} className="h-52 w-full">
+        <ChartContainer
+          config={chartConfig}
+          className="h-52 w-full"
+          ariaLabel={t('home.availabilityChartLabel')}
+        >
           <BarChart
             data={points}
             margin={{ top: 12, right: 12, bottom: 12, left: 12 }}
@@ -151,6 +155,29 @@ const AvailabilityChart = memo(function AvailabilityChart({ points, t }: Availab
           </BarChart>
         </ChartContainer>
       </div>
+
+      {/* Alternativa textual para leitores de tela, já que o SVG é decorativo. */}
+      <table className="sr-only">
+        <caption>{t('home.availabilityTable')}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{t('home.availabilityTime')}</th>
+            <th scope="col">{labels.ok}</th>
+            <th scope="col">{labels.warn}</th>
+            <th scope="col">{labels.bad}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {points.map((point) => (
+            <tr key={point.at}>
+              <th scope="row">{formatTime(point.at)}</th>
+              <td>{point.ok}</td>
+              <td>{point.warn}</td>
+              <td>{point.bad}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
 
       <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2">
         {summaryItems.map(({ key, label, percent }) => (
