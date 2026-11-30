@@ -1,0 +1,22 @@
+[package]
+name = "floria-core"
+version = "1.4.1"
+description = "Lógica de negócio compartilhada do Floria SelfHub (adaptadores, storage, modelos)"
+license = "GPL-3.0-only"
+edition = "2021"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.36", features = ["bundled"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "cookies"] }
+futures = "0.3"
+md5 = "0.7"
+uuid = { version = "1", features = ["v4"] }
+ts-rs = "12.0.1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+base64 = "0.22"
+url = "2"
+
+[dev-dependencies]
+mockito = "1.7.2"

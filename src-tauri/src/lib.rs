@@ -1,6 +1,15 @@
-use serde::{Deserialize, Serialize};
+mod commands;
+mod secrets;
+
+use commands::{
+    cache_service_icon, db_get, db_set, delete_service_credentials, get_history_samples,
+    get_service_credentials, get_service_snapshot, get_service_state, legacy_store_get,
+    service_action, service_snapshot, set_service_credentials,
+};
+use floria_core::storage::SqliteStore;
+use secrets::KeyringSecretStore;
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{image::Image, Manager, State};
+use tauri::{image::Image, Manager};
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 use tauri::{
@@ -10,76 +19,8 @@ use tauri::{
 };
 
 #[tauri::command]
-fn set_close_to_tray(enabled: bool, close_to_tray: State<'_, AtomicBool>) {
+fn set_close_to_tray(enabled: bool, close_to_tray: tauri::State<'_, AtomicBool>) {
     close_to_tray.store(enabled, Ordering::Relaxed);
-}
-
-#[derive(Serialize, Deserialize, Default)]
-struct ServiceCredentials {
-    token: Option<String>,
-    username: Option<String>,
-    password: Option<String>,
-}
-
-impl ServiceCredentials {
-    fn is_empty(&self) -> bool {
-        self.token.is_none() && self.username.is_none() && self.password.is_none()
-    }
-}
-
-fn credential_entry(service_id: &str) -> Result<keyring::Entry, String> {
-    if service_id.is_empty()
-        || service_id.len() > 128
-        || !service_id.chars().all(|character| {
-            character.is_ascii_alphanumeric() || character == '-' || character == '_'
-        })
-    {
-        return Err("Invalid service identifier".into());
-    }
-
-    keyring::Entry::new("dev.selfhub.app", service_id)
-        .map_err(|_| "Could not access the system credential store".to_string())
-}
-
-#[tauri::command]
-fn get_service_credentials(service_id: String) -> Result<Option<ServiceCredentials>, String> {
-    let entry = credential_entry(&service_id)?;
-    match entry.get_password() {
-        Ok(value) => serde_json::from_str(&value)
-            .map(Some)
-            .map_err(|_| "Stored service credentials are invalid".to_string()),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(_) => Err("Could not read from the system credential store".into()),
-    }
-}
-
-#[tauri::command]
-fn set_service_credentials(
-    service_id: String,
-    credentials: ServiceCredentials,
-) -> Result<(), String> {
-    let entry = credential_entry(&service_id)?;
-    if credentials.is_empty() {
-        return match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err("Could not remove credentials from the system store".into()),
-        };
-    }
-
-    let value = serde_json::to_string(&credentials)
-        .map_err(|_| "Could not encode service credentials".to_string())?;
-    entry
-        .set_password(&value)
-        .map_err(|_| "Could not save to the system credential store".to_string())
-}
-
-#[tauri::command]
-fn delete_service_credentials(service_id: String) -> Result<(), String> {
-    let entry = credential_entry(&service_id)?;
-    match entry.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(_) => Err("Could not remove credentials from the system store".into()),
-    }
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -96,8 +37,6 @@ pub fn run() {
     let mut builder = tauri::Builder::default()
         // Requisições HTTP saem pelo Rust, então não há bloqueio de CORS
         .plugin(tauri_plugin_http::init())
-        // Guarda serviços e preferências em um arquivo JSON local
-        .plugin(tauri_plugin_store::Builder::new().build())
         // Abre endereços no navegador padrão
         .plugin(tauri_plugin_opener::init())
         // Detecta o idioma configurado no sistema
@@ -115,13 +54,30 @@ pub fn run() {
 
     builder
         .manage(AtomicBool::new(true))
+        .manage(KeyringSecretStore)
         .invoke_handler(tauri::generate_handler![
             set_close_to_tray,
+            cache_service_icon,
             get_service_credentials,
             set_service_credentials,
             delete_service_credentials,
+            db_get,
+            db_set,
+            legacy_store_get,
+            service_snapshot,
+            service_action,
+            get_service_state,
+            get_history_samples,
+            get_service_snapshot,
         ])
         .setup(|app| {
+            let data_dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&data_dir)?;
+            app.manage(SqliteStore::open(data_dir.join("selfhub.sqlite3"))?);
+
+            // NOTA: Polling em background foi movido para o core (floria-core::polling).
+            // O app Tauri não agenda mais o tick; o server mode roda sua própria task.
+
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             {
                 let open =
