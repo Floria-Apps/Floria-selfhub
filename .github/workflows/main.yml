@@ -51,15 +51,14 @@ jobs:
             xdg-utils \
             libgtk-3-dev \
             libssl-dev \
-            libdbus-1-dev \
-            flatpak-builder
+            libdbus-1-dev
 
       - name: Build Tauri
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          args: --bundles appimage,deb,rpm,flatpak
+          args: --bundles appimage,deb,rpm
           tagName: ${{ github.ref_name }}
           releaseName: 'Floria SelfHub ${{ github.ref_name }}'
           releaseBody: |
@@ -69,7 +68,6 @@ jobs:
             - AppImage — portable Linux application
             - Debian package (.deb)
             - RPM package (.rpm)
-            - Flatpak
 
             ### Windows x86_64
             - Windows installer (.exe)
