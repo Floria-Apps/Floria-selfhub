@@ -1,70 +1,11 @@
-@import "tailwindcss";
+@import 'tailwindcss';
+@import './lib/m3e/m3e.css';
 
-@font-face {
-  font-family: "Material Symbols Rounded";
-  font-style: normal;
-  font-weight: 100 700;
-  font-display: block;
-  src: url("./assets/material-symbols-rounded-subset.woff2") format("woff2");
+html,
+body,
+#app {
+  height: 100%;
 }
-
-@theme inline {
-  --color-primary: var(--md-primary);
-  --color-on-primary: var(--md-on-primary);
-  --color-primary-container: var(--md-primary-container);
-  --color-on-primary-container: var(--md-on-primary-container);
-  --color-secondary: var(--md-secondary);
-  --color-secondary-container: var(--md-secondary-container);
-  --color-on-secondary-container: var(--md-on-secondary-container);
-  --color-tertiary: var(--md-tertiary);
-  --color-tertiary-container: var(--md-tertiary-container);
-  --color-on-tertiary-container: var(--md-on-tertiary-container);
-  --color-error-container: var(--md-error-container);
-  --color-on-error-container: var(--md-on-error-container);
-  --color-surface: var(--md-surface);
-  --color-surface-container: var(--md-surface-container);
-  --color-surface-high: var(--md-surface-high);
-  --color-surface-highest: var(--md-surface-highest);
-  --color-on-surface: var(--md-on-surface);
-  --color-on-surface-variant: var(--md-on-surface-variant);
-  --color-outline-variant: var(--md-outline-variant);
-  --color-inverse-surface: var(--md-inverse-surface);
-  --color-inverse-on-surface: var(--md-inverse-on-surface);
-  --color-ok: var(--md-ok);
-  --color-warn: var(--md-warn);
-  --color-bad: var(--md-bad);
-
-  --font-sans: "Roboto Flex Variable", "Roboto", system-ui, sans-serif;
-}
-
-m3e-theme {
-  --md-primary: var(--md-sys-color-primary);
-  --md-on-primary: var(--md-sys-color-on-primary);
-  --md-primary-container: var(--md-sys-color-primary-container);
-  --md-on-primary-container: var(--md-sys-color-on-primary-container);
-  --md-secondary: var(--md-sys-color-secondary);
-  --md-secondary-container: var(--md-sys-color-secondary-container);
-  --md-on-secondary-container: var(--md-sys-color-on-secondary-container);
-  --md-tertiary: var(--md-sys-color-tertiary);
-  --md-tertiary-container: var(--md-sys-color-tertiary-container);
-  --md-on-tertiary-container: var(--md-sys-color-on-tertiary-container);
-  --md-error-container: var(--md-sys-color-error-container);
-  --md-on-error-container: var(--md-sys-color-on-error-container);
-  --md-surface: var(--md-sys-color-surface);
-  --md-surface-container: var(--md-sys-color-surface-container);
-  --md-surface-high: var(--md-sys-color-surface-container-high);
-  --md-surface-highest: var(--md-sys-color-surface-container-highest);
-  --md-on-surface: var(--md-sys-color-on-surface);
-  --md-on-surface-variant: var(--md-sys-color-on-surface-variant);
-  --md-outline-variant: var(--md-sys-color-outline-variant);
-  --md-inverse-surface: var(--md-sys-color-inverse-surface);
-  --md-inverse-on-surface: var(--md-sys-color-inverse-on-surface);
-  --md-ok: light-dark(#1f8a3b, #7ddc8f);
-  --md-warn: light-dark(#b36b00, #ffc85c);
-  --md-bad: light-dark(#c62828, #ff8f8a);
-}
-
-html, body, #app { height: 100%; }
 
 body {
   font-family: var(--font-sans);
@@ -72,48 +13,31 @@ body {
   overflow: hidden;
 }
 
-.tab-sidebar {
-  width: 16rem;
-}
-
-@media (max-width: 1000px) {
-  .tab-sidebar {
-    width: 13rem;
-  }
-}
-
 .app-toolbar.is-compact {
   gap: 0;
   padding-inline: 0.5rem;
 }
 
-/* Ícones Material Symbols */
-.material-symbols-rounded {
-  font-family: "Material Symbols Rounded";
-  font-weight: normal;
-  font-style: normal;
-  font-feature-settings: "liga";
-  font-variation-settings: "FILL" 1, "wght" 500, "GRAD" 0, "opsz" 24;
-  user-select: none;
-  line-height: 1;
-}
-.icon-outline { font-variation-settings: "FILL" 0, "wght" 500, "GRAD" 0, "opsz" 24; }
-
 /* Foco visível para teclado */
-:focus-visible {
-  outline: 3px solid var(--md-primary);
+:focus-visible:not(input):not(textarea) {
+  outline: 3px solid var(--md-sys-color-secondary);
   outline-offset: 2px;
 }
 
-/* Campos de texto já desenham o próprio anel de foco (ring), então sem contorno duplo */
-input:not([type='checkbox']):not([type='color']):focus-visible,
-textarea:focus-visible {
-  outline: none;
+/* Remove borda padrão do details/summary */
+details > summary {
+  list-style: none;
+}
+details > summary::-webkit-details-marker {
+  display: none;
 }
 
-::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in oklab, var(--md-on-surface-variant) 35%, transparent);
+  background: color-mix(in oklab, var(--md-sys-color-on-surface-variant) 35%, transparent);
   border-radius: 999px;
   border: 3px solid transparent;
   background-clip: content-box;
@@ -137,17 +61,38 @@ textarea:focus-visible {
   transform: translateX(2.5rem);
 }
 
-.snack-enter-active, .snack-leave-active { transition: all 0.25s cubic-bezier(0.2, 0, 0, 1); }
-.snack-enter-from, .snack-leave-to { opacity: 0; transform: translateY(1rem); }
+.snack-enter-active,
+.snack-leave-active {
+  transition: all 0.25s cubic-bezier(0.2, 0, 0, 1);
+}
+.snack-enter-from,
+.snack-leave-to {
+  opacity: 0;
+  transform: translateY(1rem);
+}
 
-.fade-enter-active, .fade-leave-active { transition: opacity 0.2s ease; }
-.fade-enter-from, .fade-leave-to { opacity: 0; }
+.fade-enter-active,
+.fade-leave-active {
+  transition: opacity 0.2s ease;
+}
+.fade-enter-from,
+.fade-leave-to {
+  opacity: 0;
+}
 
-@keyframes spin { to { transform: rotate(360deg); } }
-.spin { animation: spin 0.9s linear infinite; }
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.spin {
+  animation: spin 0.9s linear infinite;
+}
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }

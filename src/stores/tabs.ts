@@ -1,307 +1,287 @@
-import { defineStore } from 'pinia'
-import { computed, ref, watch } from 'vue'
-import { getItem, setItem } from '../lib/storage'
-import { useServices } from './services'
+import { create } from 'zustand';
+import { getItem, setItem } from '../lib/storage';
+import { useServices } from './services';
 
 export interface Tab {
-  id: string
+  id: string;
   /** null = página inicial (nova aba) */
-  serviceId: string | null
-  panelOpen: boolean
-  panelSize: number
+  serviceId: string | null;
+  panelOpen: boolean;
+  panelSize: number;
 }
 
 /** Marcador usado no lugar do id de um serviço para a aba de configurações */
-export const SETTINGS_ID = '__settings__'
+export const SETTINGS_ID = '__settings__';
 
-const DEFAULT_PANEL_SIZE = 58
-const MIN_PANEL_SIZE = 35
-const MAX_PANEL_SIZE = 63
+const DEFAULT_PANEL_SIZE = 58;
+const MIN_PANEL_SIZE = 35;
+const MAX_PANEL_SIZE = 63;
 
 interface StoredTab {
-  serviceId: string | null
-  panelOpen?: boolean
-  panelSize?: number
+  serviceId: string | null;
+  panelOpen?: boolean;
+  panelSize?: number;
 }
 
-const newId = () => crypto.randomUUID()
+interface TabsState {
+  tabs: Tab[];
+  activeId: string;
+  active: Tab | undefined;
+  activeService: ReturnType<ReturnType<typeof useServices.getState>['get']>;
+  isSettings: boolean;
+  panelOpen: boolean;
+  panelSize: number;
+  canBack: boolean;
+  canForward: boolean;
+  activate: (id: string) => void;
+  back: () => void;
+  forward: () => void;
+  moveUp: (id: string) => void;
+  moveDown: (id: string) => void;
+  moveBefore: (id: string, targetId: string) => void;
+  openNewTab: () => void;
+  openService: (serviceId: string) => void;
+  openSettings: () => void;
+  close: (id: string) => void;
+  closeForService: (serviceId: string) => void;
+  togglePanel: () => void;
+  setPanelSize: (value: number) => void;
+  restore: () => Promise<void>;
+}
+
+const newId = () => crypto.randomUUID();
 
 function createTab(
   serviceId: string | null,
   panelOpen = false,
-  panelSize = DEFAULT_PANEL_SIZE,
+  panelSize = DEFAULT_PANEL_SIZE
 ): Tab {
-  return {
-    id: newId(),
-    serviceId,
-    panelOpen,
-    panelSize,
-  }
+  return { id: newId(), serviceId, panelOpen, panelSize };
 }
 
-export const useTabs = defineStore('tabs', () => {
-  const services = useServices()
+const derive = (tabs: Tab[], activeId: string, nav: string[], navIndex: number) => {
+  const active = tabs.find((tab) => tab.id === activeId);
+  const service = useServices.getState().get(active?.serviceId);
+  return {
+    active,
+    activeService: service,
+    isSettings: active?.serviceId === SETTINGS_ID,
+    panelOpen: active?.panelOpen ?? false,
+    panelSize: active?.panelSize ?? DEFAULT_PANEL_SIZE,
+    canBack: navIndex > 0,
+    canForward: navIndex < nav.length - 1,
+  };
+};
 
-  const tabs = ref<Tab[]>([createTab(null)])
-  const activeId = ref<string>(tabs.value[0].id)
+export const useTabs = create<TabsState>((set, get) => {
+  let nav = [''];
+  let navIndex = 0;
+  const initialTab = createTab(null);
+  nav = [initialTab.id];
 
-  // Histórico de navegação entre abas (botões voltar e avançar)
-  const nav = ref<string[]>([activeId.value])
-  const navIndex = ref(0)
+  const commit = (tabs: Tab[], activeId: string, nextNav = nav, nextNavIndex = navIndex) => {
+    nav = nextNav;
+    navIndex = nextNavIndex;
+    set({ tabs, activeId, ...derive(tabs, activeId, nav, navIndex) });
+    void setItem('tabs', {
+      tabs: tabs.map(({ serviceId, panelOpen, panelSize }) => ({
+        serviceId,
+        panelOpen,
+        panelSize,
+      })),
+      serviceIds: tabs.map((tab) => tab.serviceId),
+      active: Math.max(
+        0,
+        tabs.findIndex((tab) => tab.id === activeId)
+      ),
+    });
+  };
 
-  const active = computed(() => tabs.value.find((t) => t.id === activeId.value))
-  const activeService = computed(() => services.get(active.value?.serviceId))
-  const isSettings = computed(() => active.value?.serviceId === SETTINGS_ID)
-  const panelOpen = computed(() => active.value?.panelOpen ?? false)
-  const panelSize = computed(() => active.value?.panelSize ?? DEFAULT_PANEL_SIZE)
-  const canBack = computed(() => navIndex.value > 0)
-  const canForward = computed(() => navIndex.value < nav.value.length - 1)
+  const activate = (id: string) => {
+    const { tabs, activeId } = get();
+    if (id === activeId) return;
+    const nextNav = [...nav.slice(0, navIndex + 1), id];
+    commit(tabs, id, nextNav, nextNav.length - 1);
+  };
 
-  function activate(id: string) {
-    if (id === activeId.value) return
-
-    nav.value = [...nav.value.slice(0, navIndex.value + 1), id]
-    navIndex.value = nav.value.length - 1
-    activeId.value = id
-  }
-
-  function back() {
-    if (!canBack.value) return
-
-    navIndex.value--
-    activeId.value = nav.value[navIndex.value]
-  }
-
-  function forward() {
-    if (!canForward.value) return
-
-    navIndex.value++
-    activeId.value = nav.value[navIndex.value]
-  }
-
-  function openNewTab() {
-    const tab = createTab(null)
-
-    tabs.value.push(tab)
-    activate(tab.id)
-  }
-
-  function openService(serviceId: string) {
-    const existing = tabs.value.find(
-      (t) => t.serviceId === serviceId,
-    )
-
-    if (existing) return activate(existing.id)
-
-    // Se a aba atual é uma página inicial vazia,
-    // ela vira o serviço (como um navegador)
-    if (active.value && active.value.serviceId === null) {
-      active.value.serviceId = serviceId
-      return
-    }
-
-    const tab = createTab(serviceId)
-
-    tabs.value.push(tab)
-    activate(tab.id)
-  }
-
-  function openSettings() {
-    const existing = tabs.value.find(
-      (t) => t.serviceId === SETTINGS_ID,
-    )
-
-    if (existing) return activate(existing.id)
-
-    if (active.value && active.value.serviceId === null) {
-      active.value.serviceId = SETTINGS_ID
-      return
-    }
-
-    const tab = createTab(SETTINGS_ID)
-
-    tabs.value.push(tab)
-    activate(tab.id)
-  }
-
-  function moveUp(id: string) {
-    const index = tabs.value.findIndex(
-      (tab) => tab.id === id,
-    )
-
-    if (index <= 0) return
-
-    const [tab] = tabs.value.splice(index, 1)
-
-    if (!tab) return
-
-    tabs.value.splice(index - 1, 0, tab)
-  }
-
-  function moveDown(id: string) {
-    const index = tabs.value.findIndex(
-      (tab) => tab.id === id,
-    )
-
-    if (index < 0 || index >= tabs.value.length - 1) {
-      return
-    }
-
-    const [tab] = tabs.value.splice(index, 1)
-
-    if (!tab) return
-
-    tabs.value.splice(index + 1, 0, tab)
-  }
-
-  function moveBefore(id: string, targetId: string) {
-    if (id === targetId) return
-    const index = tabs.value.findIndex((tab) => tab.id === id)
-    const targetIndex = tabs.value.findIndex((tab) => tab.id === targetId)
-    if (index < 0 || targetIndex < 0) return
-
-    const [tab] = tabs.value.splice(index, 1)
-    if (!tab) return
-    const adjustedTarget = tabs.value.findIndex((item) => item.id === targetId)
-    tabs.value.splice(adjustedTarget, 0, tab)
-  }
-
-  function close(id: string) {
-    const index = tabs.value.findIndex((t) => t.id === id)
-    if (index === -1) return
-
-    const isClosingActive = activeId.value === id
-
-    tabs.value.splice(index, 1)
-    nav.value = nav.value.filter((x) => x !== id)
-
-    if (tabs.value.length === 0) {
-      openNewTab()
-      return
-    }
-
-    if (isClosingActive) {
-      const nextIndex = Math.max(0, index - 1)
-      activate(tabs.value[nextIndex].id)
-    } else {
-      // Ajusta o índice de navegação se necessário
-      navIndex.value = Math.min(navIndex.value, nav.value.length - 1)
-    }
-  }
-
-  function closeForService(serviceId: string) {
-    tabs.value
-      .filter((t) => t.serviceId === serviceId)
-      .forEach((t) => close(t.id))
-  }
-
-  const togglePanel = () => {
-    if (active.value && activeService.value) {
-      active.value.panelOpen = !active.value.panelOpen
-    }
-  }
-
-  function setPanelSize(value: number) {
-    if (!active.value || !Number.isFinite(value)) return
-
-    active.value.panelSize = Math.min(
-      MAX_PANEL_SIZE,
-      Math.max(MIN_PANEL_SIZE, value),
-    )
-  }
-
-  // Restaura as abas abertas da última sessão
-  async function restore() {
-    const saved = await getItem<{
-      tabs?: StoredTab[]
-      serviceIds?: (string | null)[]
-      active?: number
-    } | null>('tabs', null)
-
-    if (saved) {
-      const savedTabs: StoredTab[] = saved.tabs?.length
-        ? saved.tabs
-        : (saved.serviceIds ?? []).map((serviceId) => ({ serviceId }))
-      const valid = savedTabs.filter(
-        ({ serviceId }) =>
-          serviceId === null ||
-          serviceId === SETTINGS_ID ||
-          services.get(serviceId),
-      )
-
-      if (valid.length) {
-        tabs.value = valid.map(({ serviceId, panelOpen, panelSize }) =>
-          createTab(
-            serviceId,
-            panelOpen === true,
-            typeof panelSize === 'number' && Number.isFinite(panelSize)
-              ? Math.min(
-                  MAX_PANEL_SIZE,
-                  Math.max(MIN_PANEL_SIZE, panelSize),
-                )
-              : DEFAULT_PANEL_SIZE,
-          ),
-        )
-
-        const savedActive =
-          typeof saved.active === 'number' && Number.isInteger(saved.active)
-            ? saved.active
-            : 0
-        const idx = Math.min(Math.max(savedActive, 0), tabs.value.length - 1)
-
-        activeId.value = tabs.value[idx].id
-        nav.value = [activeId.value]
-        navIndex.value = 0
-      }
-    }
-
-    watch(
-      [tabs, activeId],
-      () =>
-        setItem('tabs', {
-          tabs: tabs.value.map(({ serviceId, panelOpen, panelSize }) => ({
-            serviceId,
-            panelOpen,
-            panelSize,
-          })),
-          serviceIds: tabs.value.map(
-            (t) => t.serviceId,
-          ),
-          active: Math.max(
-            0,
-            tabs.value.findIndex(
-              (t) => t.id === activeId.value,
-            ),
-          ),
-        }),
-      { deep: true },
-    )
-  }
+  const openNewTab = () => {
+    const tabs = [...get().tabs, createTab(null)];
+    commit(tabs, get().activeId);
+    activate(tabs[tabs.length - 1].id);
+  };
 
   return {
-    tabs,
-    activeId,
-    active,
-    activeService,
-    isSettings,
-    panelOpen,
-    panelSize,
-    canBack,
-    canForward,
+    tabs: [initialTab],
+    activeId: initialTab.id,
+    ...derive([initialTab], initialTab.id, nav, navIndex),
 
     activate,
-    back,
-    forward,
-    moveUp,
-    moveDown,
-    moveBefore,
+
+    back() {
+      if (navIndex <= 0) return;
+      const nextIndex = navIndex - 1;
+      commit(get().tabs, nav[nextIndex], nav, nextIndex);
+    },
+
+    forward() {
+      if (navIndex >= nav.length - 1) return;
+      const nextIndex = navIndex + 1;
+      commit(get().tabs, nav[nextIndex], nav, nextIndex);
+    },
+
+    moveUp(id) {
+      const tabs = [...get().tabs];
+      const index = tabs.findIndex((tab) => tab.id === id);
+      if (index <= 0) return;
+      const [tab] = tabs.splice(index, 1);
+      if (tab) tabs.splice(index - 1, 0, tab);
+      commit(tabs, get().activeId);
+    },
+
+    moveDown(id) {
+      const tabs = [...get().tabs];
+      const index = tabs.findIndex((tab) => tab.id === id);
+      if (index < 0 || index >= tabs.length - 1) return;
+      const [tab] = tabs.splice(index, 1);
+      if (tab) tabs.splice(index + 1, 0, tab);
+      commit(tabs, get().activeId);
+    },
+
+    moveBefore(id, targetId) {
+      if (id === targetId) return;
+      const tabs = [...get().tabs];
+      const index = tabs.findIndex((tab) => tab.id === id);
+      if (index < 0 || !tabs.some((tab) => tab.id === targetId)) return;
+      const [tab] = tabs.splice(index, 1);
+      if (!tab) return;
+      tabs.splice(
+        tabs.findIndex((item) => item.id === targetId),
+        0,
+        tab
+      );
+      commit(tabs, get().activeId);
+    },
+
     openNewTab,
-    openService,
-    openSettings,
-    close,
-    closeForService,
-    togglePanel,
-    setPanelSize,
-    restore,
-  }
-})
+
+    openService(serviceId) {
+      const { tabs, activeId } = get();
+      const existing = tabs.find((tab) => tab.serviceId === serviceId);
+      if (existing) return activate(existing.id);
+      const active = tabs.find((tab) => tab.id === activeId);
+      if (active?.serviceId === null) {
+        commit(
+          tabs.map((tab) => (tab.id === activeId ? { ...tab, serviceId } : tab)),
+          activeId
+        );
+        return;
+      }
+      const nextTabs = [...tabs, createTab(serviceId)];
+      commit(nextTabs, activeId);
+      activate(nextTabs[nextTabs.length - 1].id);
+    },
+
+    openSettings() {
+      const { tabs, activeId } = get();
+      const existing = tabs.find((tab) => tab.serviceId === SETTINGS_ID);
+      if (existing) return activate(existing.id);
+      const active = tabs.find((tab) => tab.id === activeId);
+      if (active?.serviceId === null) {
+        commit(
+          tabs.map((tab) => (tab.id === activeId ? { ...tab, serviceId: SETTINGS_ID } : tab)),
+          activeId
+        );
+        return;
+      }
+      const nextTabs = [...tabs, createTab(SETTINGS_ID)];
+      commit(nextTabs, activeId);
+      activate(nextTabs[nextTabs.length - 1].id);
+    },
+
+    close(id) {
+      const { tabs, activeId } = get();
+      const index = tabs.findIndex((tab) => tab.id === id);
+      if (index < 0) return;
+      const isClosingActive = activeId === id;
+      const nextTabs = tabs.filter((tab) => tab.id !== id);
+      const nextNav = nav.filter((entry) => entry !== id);
+      if (nextTabs.length === 0) {
+        const newTab = createTab(null);
+        commit([newTab], newTab.id, [newTab.id], 0);
+        return;
+      }
+      if (isClosingActive) {
+        const nextActiveId = nextTabs[Math.max(0, index - 1)].id;
+        const nextIndex = Math.min(navIndex, nextNav.length - 1);
+        commit(nextTabs, activeId, nextNav, nextIndex);
+        activate(nextActiveId);
+      } else {
+        const nextIndex = Math.min(navIndex, nextNav.length - 1);
+        commit(nextTabs, activeId, nextNav, nextIndex);
+      }
+    },
+
+    closeForService(serviceId) {
+      get()
+        .tabs.filter((tab) => tab.serviceId === serviceId)
+        .forEach((tab) => get().close(tab.id));
+    },
+
+    togglePanel() {
+      const { active, activeService, tabs, activeId } = get();
+      if (!active || !activeService) return;
+      commit(
+        tabs.map((tab) => (tab.id === activeId ? { ...tab, panelOpen: !tab.panelOpen } : tab)),
+        activeId
+      );
+    },
+
+    setPanelSize(value) {
+      if (!get().active || !Number.isFinite(value)) return;
+      const size = Math.min(MAX_PANEL_SIZE, Math.max(MIN_PANEL_SIZE, value));
+      const { tabs, activeId } = get();
+      commit(
+        tabs.map((tab) => (tab.id === activeId ? { ...tab, panelSize: size } : tab)),
+        activeId
+      );
+    },
+
+    async restore() {
+      const saved = await getItem<{
+        tabs?: StoredTab[];
+        serviceIds?: (string | null)[];
+        active?: number;
+      } | null>('tabs', null);
+
+      if (!saved) return;
+      const savedTabs: StoredTab[] = saved.tabs?.length
+        ? saved.tabs
+        : (saved.serviceIds ?? []).map((serviceId) => ({ serviceId }));
+      const services = useServices.getState();
+      const valid = savedTabs.filter(
+        ({ serviceId }) =>
+          serviceId === null || serviceId === SETTINGS_ID || services.get(serviceId)
+      );
+      if (!valid.length) return;
+
+      const tabs = valid.map(({ serviceId, panelOpen, panelSize }) =>
+        createTab(
+          serviceId,
+          panelOpen === true,
+          typeof panelSize === 'number' && Number.isFinite(panelSize)
+            ? Math.min(MAX_PANEL_SIZE, Math.max(MIN_PANEL_SIZE, panelSize))
+            : DEFAULT_PANEL_SIZE
+        )
+      );
+      const savedActive =
+        typeof saved.active === 'number' && Number.isInteger(saved.active) ? saved.active : 0;
+      const activeId = tabs[Math.min(Math.max(savedActive, 0), tabs.length - 1)].id;
+      commit(tabs, activeId, [activeId], 0);
+    },
+  };
+});
+
+useServices.subscribe(() => {
+  const { active } = useTabs.getState();
+  useTabs.setState({ activeService: useServices.getState().get(active?.serviceId) });
+});

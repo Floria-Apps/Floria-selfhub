@@ -1,0 +1,49 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": ["src/main.tsx", "src/components/ui/index.ts"],
+  "project": [
+    "src/**/*.ts",
+    "src/**/*.tsx",
+    "scripts/**/*.mjs",
+    "vite.config.ts",
+    "vitest.config.ts",
+    "eslint.config.js",
+    "prettier.config.js"
+  ],
+  "ignore": [
+    "src/components/ui/icon/icon-data.ts",
+    "src/components/ui/icon/icon-data.app.ts",
+    "src/types/generated/**"
+  ],
+  "ignoreDependencies": [
+    "@base-ui/react",
+    "class-variance-authority",
+    "shadcn",
+    "tw-animate-css",
+    "globals"
+  ],
+  "ignoreIssues": {
+    "src/components/ui/**": ["exports", "types"],
+    "src/hooks/**": ["exports", "types"],
+    "src/lib/**": ["exports", "types"],
+    "src/stores/**": ["exports", "types"],
+    "src/services/**": ["exports", "types"]
+  },
+  "typescript": {
+    "config": "tsconfig.json"
+  },
+  "rules": {
+    "binaries": "error",
+    "dependencies": "error",
+    "devDependencies": "off",
+    "unlisted": "error",
+    "unresolved": "error",
+    "exports": "off",
+    "enumMembers": "off",
+    "namespaceMembers": "off",
+    "files": "off",
+    "nsExports": "off",
+    "nsTypes": "off",
+    "types": "off"
+  }
+}

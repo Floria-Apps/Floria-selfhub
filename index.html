@@ -3,11 +3,45 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <link rel="icon" type="image/png" href="/floria-selfhub.png" />
+    <meta name="application-name" content="Floria SelfHub" />
+    <meta
+      name="description"
+      content="Painel para organizar e monitorar serviços hospedados por você."
+    />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/floria-selfhub.png" />
     <title>Floria SelfHub</title>
+    <style>
+      html {
+        color-scheme: light;
+      }
+
+      html.dark {
+        color-scheme: dark;
+      }
+    </style>
+    <script>
+      (() => {
+        const root = document.documentElement;
+        let mode = 'system';
+
+        try {
+          mode = localStorage.getItem('color-mode') || 'system';
+        } catch {
+          // Storage can be unavailable; fall back to the operating system.
+        }
+
+        const dark =
+          mode === 'dark' ||
+          (mode !== 'light' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        root.classList.add(dark ? 'dark' : 'light');
+      })();
+    </script>
   </head>
   <body>
-    <div id="app"></div>
-    <script type="module" src="/src/main.ts"></script>
+    <div id="app">
+      <noscript>Floria SelfHub precisa de JavaScript habilitado para funcionar.</noscript>
+    </div>
+    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
