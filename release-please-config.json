@@ -3,6 +3,15 @@
   "package-name": "selfhub",
   "bump-minor-pre-major": true,
   "bump-patch-for-minor-pre-major": true,
+  "bump-version-files": ["package.json", ".env"],
+  "extra-files": [
+    {
+      "type": "json",
+      "default": "",
+      "paths": ["src-tauri/tauri.conf.json"],
+      "json-path": "version"
+    }
+  ],
   "changelog-sections": [
     {
       "type": "feat",

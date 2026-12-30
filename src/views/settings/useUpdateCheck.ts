@@ -57,7 +57,7 @@ export function useUpdateCheck() {
     'idle' | 'checking' | 'up-to-date' | 'update-available' | 'error'
   >('idle');
   const [latestVersion, setLatestVersion] = useState<string>('');
-  const currentVersion = (import.meta.env.VITE_APP_VERSION ?? '1.4.1').replace(/^v/i, '');
+  const currentVersion = (import.meta.env.VITE_APP_VERSION ?? '1.4.3').replace(/^v/i, '');
 
   const checkForUpdates = useCallback(async () => {
     setUpdateState('checking');
