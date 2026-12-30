@@ -95,7 +95,7 @@ export function Dialog({
 
   const content = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-2 backdrop-blur-sm sm:p-4"
       onClick={handleOverlayClick}
       role="presentation"
     >
@@ -105,13 +105,13 @@ export function Dialog({
         aria-labelledby={title ? titleId : undefined}
         aria-describedby={description ? descriptionId : undefined}
         className={cn(
-          'bg-surface-container-high text-on-surface shadow-elevation-3 border-outline-variant w-full rounded-2xl border',
+          'bg-surface-container-high text-on-surface shadow-elevation-3 border-outline-variant m-auto max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] rounded-2xl border sm:w-full',
           maxWidthClasses[maxWidth]
         )}
         onKeyDown={handleKeyDown}
       >
         {(title || description) && (
-          <div className="border-outline-variant flex flex-col gap-1 border-b p-6 pb-4">
+          <div className="border-outline-variant flex flex-col gap-1 border-b p-4 pb-3 sm:p-6 sm:pb-4">
             {title && (
               <h2 id={titleId} className="text-headline-small text-on-surface font-semibold">
                 {title}
@@ -124,7 +124,7 @@ export function Dialog({
             )}
           </div>
         )}
-        <div className="p-6">{children}</div>
+        <div className="p-4 sm:p-6">{children}</div>
       </dialog>
     </div>
   );

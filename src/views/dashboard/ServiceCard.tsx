@@ -2,6 +2,7 @@ import { memo } from 'react';
 import {
   AppIconButton,
   Avatar,
+  Badge,
   Card,
   DropdownMenu,
   StatusDot as StatusBadge,
@@ -9,6 +10,7 @@ import {
 import { displayName, type Service, type Translate } from '@/views/shared/types';
 import { Icon } from '@/components/ui/icon';
 import { useUi } from '@/stores/ui';
+import { locale } from '@/lib/i18n';
 
 interface ServiceCardProps {
   service: Service;
@@ -22,6 +24,7 @@ interface ServiceCardProps {
   onMove?: (id: string, offset: -1 | 1) => void;
   onAlias?: (service: Service) => void;
   onMonitoring?: (id: string, paused: boolean) => void;
+  onAlertsToggle?: (id: string, enabled: boolean) => void;
   onOrganize?: (id: string, group: string, favorite: boolean) => void;
 }
 
@@ -37,11 +40,30 @@ export const ServiceCard = memo(function ServiceCard({
   onMove,
   onAlias,
   onMonitoring,
+  onAlertsToggle,
   onOrganize,
 }: ServiceCardProps) {
-  const status = service.monitoringPaused ? 'paused' : service.health;
+  const status = service.monitoringPaused
+    ? 'paused'
+    : service.health === 'bad'
+      ? 'bad'
+      : service.stale
+        ? 'warn'
+        : service.health;
   const currentGroup = service.group?.trim().toLowerCase() ?? '';
   const monochrome = useUi((s) => s.monochromeServiceIcons);
+  const checkedAt = service.lastCheckedAt
+    ? new Intl.DateTimeFormat(locale.value, { hour: 'numeric', minute: '2-digit' }).format(
+        service.lastCheckedAt
+      )
+    : undefined;
+  const responseTime =
+    service.responseTimeMs === undefined
+      ? undefined
+      : service.responseTimeMs >= 1_000
+        ? `${(service.responseTimeMs / 1_000).toFixed(1)} s`
+        : `${Math.round(service.responseTimeMs)} ms`;
+  const alertsEnabled = service.alertsEnabled !== false;
 
   return (
     <Card
@@ -77,15 +99,28 @@ export const ServiceCard = memo(function ServiceCard({
           <span className="text-body-small text-on-surface-variant block truncate">
             {hideAddresses ? service.typeLabel : `${service.typeLabel} · ${service.baseUrl}`}
           </span>
+          {(checkedAt || responseTime || service.stale) && (
+            <span className="text-label-small text-on-surface-variant mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+              {checkedAt && <span>{t('home.lastCheckedAt', { time: checkedAt })}</span>}
+              {responseTime && <span>{t('home.responseTime', { duration: responseTime })}</span>}
+              {service.stale && (
+                <Badge variant="warning" size="small">
+                  {t('home.dataStale')}
+                </Badge>
+              )}
+            </span>
+          )}
         </span>
         <StatusBadge
           state={status}
           label={
             service.monitoringPaused
               ? t('settings.monitoringPaused')
-              : service.error
-                ? service.error
-                : t(`state.${service.health}`)
+              : service.health === 'bad'
+                ? (service.error ?? t('state.bad'))
+                : service.stale
+                  ? t('home.dataStale')
+                  : t(`state.${service.health}`)
           }
         />
       </button>
@@ -124,6 +159,18 @@ export const ServiceCard = memo(function ServiceCard({
               service.monitoringPaused ? 'settings.resumeMonitoring' : 'settings.pauseMonitoring',
               { name: displayName(service) }
             )}
+          </DropdownMenu.Item>
+          <DropdownMenu.Item
+            icon={
+              alertsEnabled
+                ? 'material-symbols:notifications-active-rounded'
+                : 'material-symbols:notifications-off-rounded'
+            }
+            onClick={() => onAlertsToggle?.(service.id, !alertsEnabled)}
+          >
+            {t(alertsEnabled ? 'notification.disableForService' : 'notification.enableForService', {
+              name: displayName(service),
+            })}
           </DropdownMenu.Item>
           <DropdownMenu.Item
             icon="material-symbols:edit-rounded"
@@ -199,6 +246,7 @@ function areServiceCardPropsEqual(previous: ServiceCardProps, next: ServiceCardP
     previous.onMove === next.onMove &&
     previous.onAlias === next.onAlias &&
     previous.onMonitoring === next.onMonitoring &&
+    previous.onAlertsToggle === next.onAlertsToggle &&
     previous.onOrganize === next.onOrganize &&
     before.id === after.id &&
     before.name === after.name &&
@@ -209,6 +257,11 @@ function areServiceCardPropsEqual(previous: ServiceCardProps, next: ServiceCardP
     before.group === after.group &&
     before.favorite === after.favorite &&
     before.monitoringPaused === after.monitoringPaused &&
+    before.alertsEnabled === after.alertsEnabled &&
+    before.lastCheckedAt === after.lastCheckedAt &&
+    before.lastSuccessAt === after.lastSuccessAt &&
+    before.responseTimeMs === after.responseTimeMs &&
+    before.stale === after.stale &&
     before.health === after.health
   );
 }

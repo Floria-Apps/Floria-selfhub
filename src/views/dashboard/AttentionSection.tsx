@@ -45,10 +45,15 @@ export const AttentionSection = memo(function AttentionSection({
                   {displayName(service)}
                 </span>
                 <span className="text-body-small text-on-surface-variant block truncate">
-                  {service.error || t(`state.${service.health}`)}
+                  {service.stale
+                    ? t('home.dataStale')
+                    : service.error || t(`state.${service.health}`)}
                 </span>
               </span>
-              <StatusBadge state={service.health} label={t(`state.${service.health}`)} />
+              <StatusBadge
+                state={service.stale ? 'warn' : service.health}
+                label={t(service.stale ? 'home.dataStale' : `state.${service.health}`)}
+              />
             </button>
             <AppIconButton
               icon="material-symbols:refresh-outline-rounded"

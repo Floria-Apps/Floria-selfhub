@@ -13,11 +13,6 @@ body {
   overflow: hidden;
 }
 
-.app-toolbar.is-compact {
-  gap: 0;
-  padding-inline: 0.5rem;
-}
-
 /* Foco visível para teclado */
 :focus-visible:not(input):not(textarea) {
   outline: 3px solid var(--md-sys-color-secondary);

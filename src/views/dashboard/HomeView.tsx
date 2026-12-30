@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useCallback, useMemo, useState } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import type { AvailabilityPoint } from '@/lib/history';
 import {
   AppButton,
@@ -11,6 +11,7 @@ import {
 } from '@/components/ui';
 import type { Service, Translate } from '@/views/shared/types';
 import { identityTranslate } from '@/views/shared/types';
+import { Icon } from '@/components/ui/icon';
 
 import { ServiceCard } from './ServiceCard';
 import { AttentionSection } from './AttentionSection';
@@ -33,6 +34,8 @@ interface HomeViewProps {
   onOrganize?: (id: string, group: string, favorite: boolean) => void;
   onAlias?: (id: string, alias: string) => void;
   onMonitoring?: (id: string, paused: boolean) => void;
+  onAlertsToggle?: (id: string, enabled: boolean) => void;
+  refreshSeconds?: number;
   availability?: AvailabilityPoint[];
 }
 
@@ -55,11 +58,18 @@ function HomeView({
   onOrganize,
   onAlias,
   onMonitoring,
+  onAlertsToggle,
+  refreshSeconds = 30,
   availability = [],
 }: HomeViewProps) {
   const [filter, setFilter] = useState<Filter>('all');
+  const [now, setNow] = useState(() => Date.now());
   const [aliasTarget, setAliasTarget] = useState<Service | null>(null);
   const [aliasDraft, setAliasDraft] = useState('');
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const openAliasEditor = useCallback((service: Service) => {
     setAliasDraft(service.alias ?? '');
     setAliasTarget(service);
@@ -75,43 +85,66 @@ function HomeView({
     [aliasDraft, aliasTarget, onAlias]
   );
 
+  const currentServices = useMemo(() => {
+    const staleAfterMs = Math.max(refreshSeconds > 0 ? refreshSeconds * 2_000 : 300_000, 120_000);
+    return services.map((service) => {
+      const lastSuccess = service.lastSuccessAt ?? service.lastCheckedAt;
+      return {
+        ...service,
+        stale:
+          !service.monitoringPaused &&
+          lastSuccess !== undefined &&
+          now - lastSuccess > staleAfterMs,
+      };
+    });
+  }, [services, now, refreshSeconds]);
+
   const filtered = useMemo(
     () =>
-      services.filter(
+      currentServices.filter(
         (service) =>
           filter === 'all' ||
           (filter === 'attention'
-            ? !service.monitoringPaused && (service.health === 'bad' || service.health === 'warn')
+            ? !service.monitoringPaused &&
+              (service.health === 'bad' || service.health === 'warn' || service.stale)
             : filter === 'paused'
               ? service.monitoringPaused
               : !service.monitoringPaused && service.health === filter)
       ),
-    [services, filter]
+    [currentServices, filter]
   );
 
   const attention = useMemo(
     () =>
       filtered
-        .filter((s) => !s.monitoringPaused && (s.health === 'bad' || s.health === 'warn'))
-        .sort((a, b) => Number(b.health === 'bad') - Number(a.health === 'bad')),
+        .filter(
+          (service) =>
+            !service.monitoringPaused &&
+            (service.health === 'bad' || service.health === 'warn' || service.stale)
+        )
+        .sort(
+          (a, b) =>
+            Number(b.health === 'bad') - Number(a.health === 'bad') ||
+            Number(b.stale) - Number(a.stale)
+        ),
     [filtered]
   );
 
   const counts = useMemo(() => {
     const result = new Map<Filter, number>(FILTER_OPTIONS.map((key) => [key, 0]));
     result.set('all', services.length);
-    for (const service of services) {
+    for (const service of currentServices) {
       if (service.monitoringPaused) {
         result.set('paused', (result.get('paused') ?? 0) + 1);
       } else if (service.health !== 'paused') {
         result.set(service.health, (result.get(service.health) ?? 0) + 1);
-        if (service.health === 'bad' || service.health === 'warn') {
+        if (service.health === 'bad' || service.health === 'warn' || service.stale) {
           result.set('attention', (result.get('attention') ?? 0) + 1);
         }
       }
     }
     return result;
-  }, [services]);
+  }, [currentServices, services.length]);
 
   const sections = useMemo(() => {
     type Section = {
@@ -238,7 +271,7 @@ function HomeView({
 
   return (
     <main className="mx-auto max-w-5xl">
-      <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
+      <header className="mb-4 flex flex-wrap items-center justify-between gap-3 sm:mb-5">
         <h1 className="text-headline-medium font-semibold tracking-tight">{t('home.title')}</h1>
         <AppButton
           icon="material-symbols:add-rounded"
@@ -249,6 +282,60 @@ function HomeView({
           {t('service.add')}
         </AppButton>
       </header>
+
+      <section
+        className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-4"
+        aria-label={t('home.healthSummary')}
+      >
+        {[
+          {
+            filter: 'all' as Filter,
+            label: t('home.all'),
+            icon: 'material-symbols:dns-rounded',
+            className: 'bg-surface-container text-on-surface',
+          },
+          {
+            filter: 'ok' as Filter,
+            label: t('home.summaryHealthy'),
+            icon: 'material-symbols:check-circle-rounded',
+            className: 'bg-ok-container text-on-ok-container',
+          },
+          {
+            filter: 'attention' as Filter,
+            label: t('home.summaryNeedsAttention'),
+            icon: 'material-symbols:warning-rounded',
+            className: counts.get('attention')
+              ? 'bg-warn-container text-on-warn-container'
+              : 'bg-surface-container text-on-surface',
+          },
+          {
+            filter: 'paused' as Filter,
+            label: t('settings.monitoringPaused'),
+            icon: 'material-symbols:pause-circle-rounded',
+            className: 'bg-surface-container text-on-surface',
+          },
+        ].map((item) => (
+          <button
+            key={item.filter}
+            type="button"
+            aria-pressed={filter === item.filter}
+            onClick={() => setFilter(item.filter)}
+            className={`${item.className} focus-visible:focus-ring flex min-w-0 items-center gap-2 rounded-2xl p-2.5 text-left transition-colors sm:gap-3 sm:p-3`}
+          >
+            <span className="bg-surface-container-high/60 grid size-8 shrink-0 place-items-center rounded-full sm:size-9">
+              <Icon icon={item.icon} size={18} />
+            </span>
+            <span className="min-w-0">
+              <span className="text-headline-small block font-semibold tabular-nums">
+                {item.filter === 'attention'
+                  ? (counts.get('attention') ?? 0)
+                  : (counts.get(item.filter) ?? 0)}
+              </span>
+              <span className="text-label-medium block truncate">{item.label}</span>
+            </span>
+          </button>
+        ))}
+      </section>
 
       <FilterChips
         ariaLabel={t('home.healthSummary')}
@@ -281,15 +368,13 @@ function HomeView({
       )}
 
       {showTips && (
-        <AppCallout variant="secondary" icon="material-symbols:drag-indicator" className="mt-4">
+        <AppCallout
+          variant="secondary"
+          icon="material-symbols:drag-indicator"
+          className="mt-4 hidden sm:block"
+        >
           {t('home.dragHint')}
         </AppCallout>
-      )}
-
-      {availability.length > 0 && (
-        <Suspense fallback={null}>
-          <AvailabilityChart points={availability} t={t} />
-        </Suspense>
       )}
 
       {filter === 'attention' && attention.length > 0 ? (
@@ -300,7 +385,7 @@ function HomeView({
         sections.map((section) => (
           <section
             key={section.id}
-            className="mt-8"
+            className="mt-6 sm:mt-8"
             data-group={section.group}
             data-favorite={section.favorite}
             onDragOver={(event) => event.preventDefault()}
@@ -312,7 +397,7 @@ function HomeView({
                 {section.services.length}
               </Badge>
             </header>
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-4">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,260px),1fr))] gap-3 sm:gap-4">
               {section.services.length === 0 && showTips && (
                 <p className="border-outline-variant text-on-surface-variant bg-surface-container/50 col-span-full rounded-3xl border-2 border-dashed p-6 text-center text-sm">
                   {t('home.groupDrop')}
@@ -332,6 +417,7 @@ function HomeView({
                   onMove={onMove}
                   onAlias={openAliasEditor}
                   onMonitoring={onMonitoring}
+                  onAlertsToggle={onAlertsToggle}
                   onOrganize={onOrganize}
                 />
               ))}
@@ -343,6 +429,12 @@ function HomeView({
         <AppCallout variant="surface" icon="material-symbols:filter-alt-rounded" className="mt-8">
           {t('home.noFilterMatches')}
         </AppCallout>
+      )}
+
+      {filter === 'all' && availability.length > 0 && (
+        <Suspense fallback={null}>
+          <AvailabilityChart points={availability} t={t} />
+        </Suspense>
       )}
 
       <Dialog
@@ -396,7 +488,11 @@ function areHomeViewPropsEqual(previous: HomeViewProps, next: HomeViewProps): bo
           service.favorite === nextService.favorite &&
           service.monitoringPaused === nextService.monitoringPaused &&
           service.health === nextService.health &&
-          service.error === nextService.error
+          service.error === nextService.error &&
+          service.alertsEnabled === nextService.alertsEnabled &&
+          service.lastCheckedAt === nextService.lastCheckedAt &&
+          service.lastSuccessAt === nextService.lastSuccessAt &&
+          service.responseTimeMs === nextService.responseTimeMs
         );
       }));
 
@@ -415,6 +511,8 @@ function areHomeViewPropsEqual(previous: HomeViewProps, next: HomeViewProps): bo
     previous.onOrganize === next.onOrganize &&
     previous.onAlias === next.onAlias &&
     previous.onMonitoring === next.onMonitoring &&
+    previous.onAlertsToggle === next.onAlertsToggle &&
+    previous.refreshSeconds === next.refreshSeconds &&
     previous.availability === next.availability
   );
 }

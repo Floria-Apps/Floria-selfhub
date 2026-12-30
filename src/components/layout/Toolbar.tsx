@@ -1,24 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
 import { isTauri } from '@/lib/transport';
 import type { Service, Translate } from '@/views/shared/types';
 import Omnibox from './Omnibox';
 import { AppIconButton } from '@/components/ui';
-import { cn } from '@/lib/m3e/cn';
 
 export default function Toolbar({
   services,
   current,
-  settings,
+  pageTitle,
   hideAddresses,
   focusTick,
   canBack,
   canForward,
-  loading,
+  navigationOpen,
   panelOpen,
   t,
   onBack,
   onForward,
-  onRefresh,
+  onToggleNavigation,
   onOpenService,
   onAdd,
   onNewTab,
@@ -27,34 +25,23 @@ export default function Toolbar({
 }: {
   services: Service[];
   current?: Service;
-  settings: boolean;
+  pageTitle: string;
   hideAddresses: boolean;
   focusTick: number;
   canBack: boolean;
   canForward: boolean;
-  loading: boolean;
+  navigationOpen: boolean;
   panelOpen: boolean;
   t: Translate;
   onBack: () => void;
   onForward: () => void;
-  onRefresh: () => void;
+  onToggleNavigation: () => void;
   onOpenService: (id: string) => void;
   onAdd: () => void;
   onNewTab: () => void;
   onSettings: () => void;
   onTogglePanel: () => void;
 }) {
-  const toolbar = useRef<HTMLElement>(null);
-  const [compact, setCompact] = useState(false);
-  useEffect(() => {
-    const element = toolbar.current;
-    if (!element) return;
-    const observer = new ResizeObserver(([entry]) =>
-      setCompact((entry?.contentRect.width ?? 0) < 720)
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
   async function openExternal() {
     if (!current?.baseUrl) return;
     if (isTauri()) {
@@ -62,51 +49,43 @@ export default function Toolbar({
       await openUrl(current.baseUrl);
     } else window.open(current.baseUrl, '_blank', 'noopener,noreferrer');
   }
-  const size = compact ? 'small' : 'medium';
+
   return (
     <header
-      ref={toolbar}
       data-tauri-drag-region
-      className={cn(
-        'app-toolbar bg-surface relative z-20 flex h-16 shrink-0 items-center gap-1 rounded-[28px] px-3 transition-colors duration-500',
-        compact && 'is-compact'
-      )}
+      className="app-toolbar bg-surface-container-low relative z-20 flex h-14 shrink-0 items-center gap-1 px-2"
     >
       <AppIconButton
-        size={size}
-        shape="rounded"
-        width="default"
-        icon="material-symbols:arrow-back-rounded"
-        filledIcon="material-symbols:arrow-back-rounded"
-        label={t('nav.back')}
-        disabled={!canBack}
-        onClick={onBack}
+        size="small"
+        className="md:hidden"
+        icon={navigationOpen ? 'material-symbols:close-rounded' : 'material-symbols:menu-rounded'}
+        label={navigationOpen ? t('common.close') : t('tab.list')}
+        variant={navigationOpen ? 'tonal' : 'standard'}
+        pressed={navigationOpen}
+        onClick={onToggleNavigation}
       />
-      <AppIconButton
-        size={size}
-        shape="rounded"
-        width="default"
-        icon="material-symbols:arrow-forward-rounded"
-        filledIcon="material-symbols:arrow-forward-rounded"
-        label={t('nav.forward')}
-        disabled={!canForward}
-        onClick={onForward}
-      />
-      <AppIconButton
-        size={size}
-        shape="rounded"
-        width="default"
-        icon="material-symbols:refresh-outline-rounded"
-        filledIcon="material-symbols:refresh-rounded"
-        label={t('nav.refresh')}
-        loading={loading}
-        onClick={onRefresh}
-      />
-      <div className="toolbar-omnibox mx-1 flex min-w-0 flex-1 justify-center">
+      {canBack && (
+        <AppIconButton
+          size="small"
+          icon="material-symbols:arrow-back-rounded"
+          label={t('nav.back')}
+          onClick={onBack}
+        />
+      )}
+      {canForward && (
+        <AppIconButton
+          size="small"
+          icon="material-symbols:arrow-forward-rounded"
+          label={t('nav.forward')}
+          onClick={onForward}
+        />
+      )}
+      <p className="text-title-medium min-w-0 flex-1 truncate px-2" data-tauri-drag-region>
+        {pageTitle}
+      </p>
+      <div className="flex shrink-0 items-center">
         <Omnibox
           services={services}
-          current={current}
-          settings={settings}
           hideAddresses={hideAddresses}
           focusTick={focusTick}
           t={t}
@@ -116,28 +95,25 @@ export default function Toolbar({
           onSettings={onSettings}
         />
       </div>
-      <AppIconButton
-        size={size}
-        shape="rounded"
-        width="default"
-        icon="material-symbols:open-in-new-rounded"
-        filledIcon="material-symbols:open-in-new-rounded"
-        label={t('nav.external')}
-        disabled={!current}
-        onClick={() => void openExternal()}
-      />
-      <AppIconButton
-        size={size}
-        shape="rounded"
-        width="default"
-        icon="material-symbols:right-panel-open-outline-rounded"
-        filledIcon="material-symbols:right-panel-open-rounded"
-        label={t('nav.panel')}
-        variant={panelOpen && current ? 'tonal' : 'standard'}
-        pressed={!!current && panelOpen}
-        disabled={!current}
-        onClick={onTogglePanel}
-      />
+      {current && (
+        <>
+          <AppIconButton
+            size="small"
+            icon="material-symbols:open-in-new-rounded"
+            label={t('nav.external')}
+            onClick={() => void openExternal()}
+          />
+          <AppIconButton
+            size="small"
+            icon="material-symbols:right-panel-open-outline-rounded"
+            filledIcon="material-symbols:right-panel-open-rounded"
+            label={t('nav.panel')}
+            variant={panelOpen ? 'tonal' : 'standard'}
+            pressed={panelOpen}
+            onClick={onTogglePanel}
+          />
+        </>
+      )}
     </header>
   );
 }
