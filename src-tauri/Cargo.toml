@@ -29,16 +29,16 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 tauri-plugin-autostart = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-keyring = { version = "3.6.3", features = ["linux-native-sync-persistent", "crypto-rust"] }
+keyring = { version = "4.2.0", features = ["db-keystore"] }
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
-keyring = { version = "3.6.3", features = ["apple-native"] }
+keyring = { version = "4.2.0", features = ["apple-native-keyring-store"] }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-keyring = { version = "3.6.3", features = ["windows-native"] }
+keyring = { version = "4.2.0", features = ["windows-native-keyring-store"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-keyring = "3.6.3"
+keyring = "4.2.0"
 
 [dev-dependencies]
 mockito = "1.7.2"
