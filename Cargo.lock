@@ -1432,7 +1432,7 @@ dependencies = [
 
 [[package]]
 name = "floria-core"
-version = "1.4.1"
+version = "1.4.3"
 dependencies = [
  "base64 0.22.1",
  "futures",
@@ -1450,7 +1450,7 @@ dependencies = [
 
 [[package]]
 name = "floria-server"
-version = "1.4.1"
+version = "1.4.3"
 dependencies = [
  "aead",
  "async-trait",
@@ -4581,7 +4581,7 @@ dependencies = [
 
 [[package]]
 name = "selfhub"
-version = "1.4.1"
+version = "1.4.3"
 dependencies = [
  "floria-core",
  "keyring",

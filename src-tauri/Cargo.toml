@@ -1,6 +1,6 @@
 [package]
 name = "selfhub"
-version = "1.4.1"
+version = "1.4.3"
 description = "Painel em abas para as APIs dos seus apps self-host"
 license = "GPL-3.0-only"
 edition = "2021"

@@ -1,6 +1,6 @@
 [package]
 name = "floria-core"
-version = "1.4.1"
+version = "1.4.3"
 description = "Lógica de negócio compartilhada do Floria SelfHub (adaptadores, storage, modelos)"
 license = "GPL-3.0-only"
 edition = "2021"

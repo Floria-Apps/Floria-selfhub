@@ -1,6 +1,6 @@
 [package]
 name = "floria-server"
-version = "1.4.1"
+version = "1.4.3"
 description = "Servidor HTTP (axum) do Floria SelfHub para o modo Docker"
 license = "GPL-3.0-only"
 edition = "2021"
