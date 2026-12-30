@@ -21,9 +21,14 @@ export type Service = {
   group?: string;
   favorite?: boolean;
   monitoringPaused?: boolean;
+  alertsEnabled?: boolean;
   health: Health;
   error?: string;
   updatedAt?: string;
+  lastCheckedAt?: number;
+  lastSuccessAt?: number;
+  responseTimeMs?: number;
+  stale?: boolean;
   stats?: Stat[];
   actions?: { id: string; label: string; icon?: string }[];
 };

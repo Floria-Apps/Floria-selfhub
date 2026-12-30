@@ -68,6 +68,7 @@ export function parseConfig(text: string): {
       favorite: raw.favorite === true,
       group: str(raw.group),
       monitoringPaused: raw.monitoringPaused === true,
+      alertsEnabled: raw.alertsEnabled !== false,
     });
   }
   const groups: string[] = [];

@@ -36,6 +36,7 @@ export interface ServiceConfig {
   favorite?: boolean;
   group?: string;
   monitoringPaused?: boolean;
+  alertsEnabled?: boolean;
 }
 
 export type Tone = 'primary' | 'secondary' | 'tertiary' | 'neutral';

@@ -48,6 +48,7 @@ interface ServicesState {
   updateOrganization: (id: string, organization: Organization) => Promise<void>;
   updateAlias: (id: string, alias: string) => Promise<void>;
   setMonitoringPaused: (id: string, paused: boolean) => Promise<void>;
+  setAlertsEnabled: (id: string, enabled: boolean) => Promise<void>;
   move: (id: string, offset: -1 | 1) => void;
   moveBefore: (id: string, targetId: string) => void;
   organize: (id: string, targetId: string | null, organization: Organization) => void;
@@ -90,6 +91,7 @@ const toServiceConfig = (view: ServiceView): ServiceConfig => ({
   favorite: view.favorite,
   group: view.group,
   monitoringPaused: view.monitoringPaused,
+  alertsEnabled: view.alertsEnabled,
 });
 
 /** Constrói a ordem de grupos a partir de candidatos, ignorando vazios e duplicados. */
@@ -182,6 +184,7 @@ export const useServices = create<ServicesState>((set, get) => {
           favorite: data.favorite,
           group: data.group,
           monitoringPaused: data.monitoringPaused,
+          alertsEnabled: data.alertsEnabled ?? true,
           token: data.token,
           username: data.username,
           password: data.password,
@@ -202,6 +205,7 @@ export const useServices = create<ServicesState>((set, get) => {
           favorite: created.favorite,
           group: created.group,
           monitoringPaused: created.monitoringPaused,
+          alertsEnabled: created.alertsEnabled,
         };
         commitList([...get().list, service]);
         return service;
@@ -229,6 +233,7 @@ export const useServices = create<ServicesState>((set, get) => {
         favorite: previous.favorite,
         group: previous.group,
         monitoringPaused: previous.monitoringPaused,
+        alertsEnabled: data.alertsEnabled ?? previous.alertsEnabled,
         id,
       };
       if (isServerMode()) {
@@ -244,6 +249,7 @@ export const useServices = create<ServicesState>((set, get) => {
           favorite: data.favorite,
           group: data.group,
           monitoringPaused: data.monitoringPaused,
+          alertsEnabled: updated[index]?.alertsEnabled ?? true,
         };
         if (data.token !== undefined) body.token = data.token;
         if (data.username !== undefined) body.username = data.username;
@@ -278,6 +284,7 @@ export const useServices = create<ServicesState>((set, get) => {
           favorite: organization.favorite,
           group: canonicalGroup(organization.group),
           monitoringPaused: service.monitoringPaused,
+          alertsEnabled: service.alertsEnabled ?? true,
         };
         await updateService(id, body);
       }
@@ -303,6 +310,7 @@ export const useServices = create<ServicesState>((set, get) => {
           favorite: service.favorite,
           group: service.group,
           monitoringPaused: service.monitoringPaused,
+          alertsEnabled: service.alertsEnabled ?? true,
         };
         await updateService(id, body);
       }
@@ -315,6 +323,7 @@ export const useServices = create<ServicesState>((set, get) => {
       const updated = get().list.map((item) =>
         item.id === id ? { ...item, monitoringPaused: paused } : item
       );
+      commitList(updated);
       if (isServerMode()) {
         const body: CreateServiceBody = {
           id,
@@ -327,10 +336,58 @@ export const useServices = create<ServicesState>((set, get) => {
           favorite: service.favorite,
           group: service.group,
           monitoringPaused: paused,
+          alertsEnabled: service.alertsEnabled ?? true,
         };
-        await updateService(id, body);
+        try {
+          await updateService(id, body);
+        } catch (error) {
+          const current = get().get(id);
+          if (current?.monitoringPaused === paused) {
+            commitList(
+              get().list.map((item) =>
+                item.id === id ? { ...item, monitoringPaused: service.monitoringPaused } : item
+              )
+            );
+          }
+          throw error;
+        }
       }
-      commitList(updated);
+    },
+
+    async setAlertsEnabled(id, enabled) {
+      const service = get().get(id);
+      if (!service || (service.alertsEnabled ?? true) === enabled) return;
+      commitList(
+        get().list.map((item) => (item.id === id ? { ...item, alertsEnabled: enabled } : item))
+      );
+      if (isServerMode()) {
+        const body: CreateServiceBody = {
+          id,
+          type: service.type,
+          name: service.name,
+          baseUrl: service.baseUrl,
+          alias: service.alias,
+          slug: service.slug,
+          insecure: service.insecure,
+          favorite: service.favorite,
+          group: service.group,
+          monitoringPaused: service.monitoringPaused,
+          alertsEnabled: enabled,
+        };
+        try {
+          await updateService(id, body);
+        } catch (error) {
+          const current = get().get(id);
+          if (current?.alertsEnabled === enabled) {
+            commitList(
+              get().list.map((item) =>
+                item.id === id ? { ...item, alertsEnabled: service.alertsEnabled } : item
+              )
+            );
+          }
+          throw error;
+        }
+      }
     },
 
     move(id, offset) {

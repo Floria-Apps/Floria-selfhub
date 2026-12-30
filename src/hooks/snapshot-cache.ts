@@ -18,6 +18,8 @@ export type SnapshotState = {
   persistedHealth?: 'ok' | 'warn' | 'bad';
   persistedError?: string;
   persistedUpdatedAt?: number;
+  persistedLastSuccessAt?: number;
+  persistedResponseTimeMs?: number;
 };
 
 /**

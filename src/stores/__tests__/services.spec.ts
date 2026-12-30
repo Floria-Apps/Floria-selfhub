@@ -5,6 +5,10 @@ const saved = vi.hoisted(() => ({
   services: [] as unknown[],
   groups: [] as unknown[],
 }));
+const server = vi.hoisted(() => ({
+  enabled: false,
+  updateService: vi.fn(),
+}));
 
 vi.mock('../../lib/storage', () => ({
   getItem: vi.fn(async (key: string, fallback: unknown) => {
@@ -14,15 +18,25 @@ vi.mock('../../lib/storage', () => ({
   }),
   setItem: vi.fn(async () => undefined),
 }));
+vi.mock('../../lib/transport', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/transport')>();
+  return { ...actual, isServerMode: () => server.enabled };
+});
+vi.mock('../../lib/server-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../lib/server-client')>();
+  return { ...actual, updateService: server.updateService };
+});
 
 describe('service organization', () => {
   beforeEach(() => {
+    server.enabled = false;
     const previous = useServices.getState();
     previous.list.forEach((service) => previous.remove(service.id));
     useServices.getState().groups.forEach((group) => useServices.getState().removeGroup(group));
     useServices.setState({ list: [], groups: [], ready: false });
     saved.services = [];
     saved.groups = [];
+    server.updateService.mockReset();
   });
 
   it('creates, reorders, and removes only empty groups', () => {
@@ -171,6 +185,47 @@ describe('service organization', () => {
       group: 'Infra',
       monitoringPaused: true,
     });
+  });
+
+  it('updates pause immediately and reverts it when the server rejects the change', async () => {
+    const service = await useServices.getState().add({
+      type: 'cup',
+      name: 'Cup',
+      baseUrl: 'http://cup',
+    });
+    server.enabled = true;
+
+    const failure = new Error('Could not update monitoring');
+    server.updateService.mockRejectedValueOnce(failure);
+    const update = useServices.getState().setMonitoringPaused(service.id, true);
+
+    expect(useServices.getState().get(service.id)?.monitoringPaused).toBe(true);
+    await expect(update).rejects.toBe(failure);
+    expect(useServices.getState().get(service.id)?.monitoringPaused).toBeUndefined();
+  });
+
+  it('updates a service alert preference and reverts it when the server rejects the change', async () => {
+    const service = await useServices.getState().add({
+      type: 'cup',
+      name: 'Cup',
+      baseUrl: 'http://cup',
+    });
+    server.enabled = true;
+
+    await useServices.getState().setAlertsEnabled(service.id, false);
+    expect(useServices.getState().get(service.id)?.alertsEnabled).toBe(false);
+    expect(server.updateService).toHaveBeenLastCalledWith(
+      service.id,
+      expect.objectContaining({ alertsEnabled: false })
+    );
+
+    const failure = new Error('Could not update alert preference');
+    server.updateService.mockRejectedValueOnce(failure);
+    const update = useServices.getState().setAlertsEnabled(service.id, true);
+
+    expect(useServices.getState().get(service.id)?.alertsEnabled).toBe(true);
+    await expect(update).rejects.toBe(failure);
+    expect(useServices.getState().get(service.id)?.alertsEnabled).toBe(false);
   });
 
   it('updates and clears a service instance nickname', async () => {

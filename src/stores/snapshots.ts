@@ -1,10 +1,8 @@
 import { create } from 'zustand';
-import { invoke } from '@tauri-apps/api/core';
-import { isPermissionGranted, sendNotification } from '@tauri-apps/plugin-notification';
-import { META } from '../services/registry';
+import { createAdapter } from '../services/registry';
 import { queryClient, snapshotQueryKey } from '../lib/query';
 import { t } from '../lib/i18n';
-import { isServerMode, isTauri } from '../lib/transport';
+import { isServerMode } from '../lib/transport';
 import { healthFor } from '../lib/server-client';
 import { getItem, setItem } from '../lib/storage';
 import { useServices } from './services';
@@ -23,12 +21,14 @@ import type {
   ServiceConfig,
   ServiceSnapshot,
 } from '../services/types';
+import type { LastServiceState, SnapshotHealth } from './snapshot-types';
+import { notifySnapshotStatus } from './snapshot-notifications';
 
 export type { SnapshotState };
 
 interface SnapshotsStoreState {
   history: Record<string, HistorySample[]>;
-  lastStates: Record<string, { health: 'ok' | 'warn' | 'bad'; error?: string; updatedAt: number }>;
+  lastStates: Record<string, LastServiceState>;
   snapshots: Record<string, ServiceSnapshot>;
   busyActions: Record<string, boolean>;
   stateOf: (id: string | null | undefined) => SnapshotState | undefined;
@@ -73,7 +73,7 @@ export const useSnapshots = create<SnapshotsStoreState>((set, get) => {
     const cached = adapterCache.get(config.id);
     if (cached?.config === config) return cached.adapter;
 
-    const adapter = await import('../services/registry').then((m) => m.createAdapter(config));
+    const adapter = await createAdapter(config);
     if (useServices.getState().get(config.id) === config) {
       adapterCache.set(config.id, { config, adapter });
     }
@@ -134,11 +134,24 @@ export const useSnapshots = create<SnapshotsStoreState>((set, get) => {
     }, 250);
   }
 
-  function updateLastState(id: string, health: 'ok' | 'warn' | 'bad', error?: string) {
+  function updateLastState(
+    id: string,
+    health: SnapshotHealth,
+    error: string | undefined,
+    responseTimeMs: number,
+    succeeded: boolean
+  ) {
+    const updatedAt = Date.now();
     set((state) => ({
       lastStates: {
         ...state.lastStates,
-        [id]: { health, error, updatedAt: Date.now() },
+        [id]: {
+          health,
+          error,
+          updatedAt,
+          responseTimeMs,
+          lastSuccessAt: succeeded ? updatedAt : state.lastStates[id]?.lastSuccessAt,
+        },
       },
     }));
     persistLastStates();
@@ -159,72 +172,38 @@ export const useSnapshots = create<SnapshotsStoreState>((set, get) => {
     persistSnapshots();
   }
 
-  async function notifyStatusChange(config: ServiceConfig, healthy: boolean) {
-    const ui = useUi.getState();
-    if (!isTauri() || !ui.notificationsEnabled) return;
-
-    const serviceName = config.name;
-    const logo = META[config.type as keyof typeof META]?.logo;
-
-    try {
-      if (!(await isPermissionGranted())) {
-        useUi.setState({ notificationsEnabled: false });
-        ui.showToast(t('notification.permissionDenied'), 'error');
-        return;
-      }
-
-      let icon: string | undefined;
-      if (logo) {
-        try {
-          icon = await invoke<string>('cache_service_icon', {
-            serviceType: config.type,
-            logoUrl: logo,
-          });
-        } catch {
-          icon = undefined;
-        }
-      }
-
-      sendNotification({
-        title: t('notification.title'),
-        body: t(healthy ? 'notification.recovered' : 'notification.issue', { name: serviceName }),
-        ...(icon ? { icon } : {}),
-      });
-    } catch {
-      console.error('Failed to send the status notification');
-      ui.showToast(t('notification.failed'), 'error');
-    }
-  }
-
   async function snapshotFor(config: ServiceConfig): Promise<ServiceSnapshot> {
     const adapter = await adapterFor(config);
     const stillActive = () =>
       useServices.getState().get(config.id) !== undefined && !config.monitoringPaused;
+    const requestStartedAt = performance.now();
 
     try {
       const data = await adapter.snapshot();
       if (!stillActive()) return data;
 
+      const responseTimeMs = Math.round(performance.now() - requestStartedAt);
       recordSample(config.id, data);
       const healthy = data.health === 'ok';
       const previousHealthy = healthyById.get(config.id);
       healthyById.set(config.id, healthy);
       persistHealth();
-      updateLastState(config.id, data.health, undefined);
+      updateLastState(config.id, data.health, undefined, responseTimeMs, true);
       updateSnapshot(config.id, data);
       if (previousHealthy !== undefined && previousHealthy !== healthy) {
-        void notifyStatusChange(config, healthy);
+        void notifySnapshotStatus(config, healthy);
       }
       return data;
     } catch (error) {
       if (stillActive()) {
+        const responseTimeMs = Math.round(performance.now() - requestStartedAt);
         recordSample(config.id, undefined, true);
         if (healthyById.get(config.id) === true) {
           healthyById.set(config.id, false);
           persistHealth();
-          void notifyStatusChange(config, false);
+          void notifySnapshotStatus(config, false);
         }
-        updateLastState(config.id, 'bad', (error as Error).message);
+        updateLastState(config.id, 'bad', (error as Error).message, responseTimeMs, false);
       }
       throw error;
     }
@@ -291,17 +270,26 @@ export const useSnapshots = create<SnapshotsStoreState>((set, get) => {
         const serviceIds = useServices.getState().list.map((service) => service.id);
         const healthPromises = serviceIds.map((id) => healthFor(id));
         const healthResults = await Promise.all(healthPromises);
-        const lastStates: Record<
-          string,
-          { health: 'ok' | 'warn' | 'bad'; error?: string; updatedAt: number }
-        > = {};
+        const lastStates: Record<string, LastServiceState> = {};
         healthResults.forEach((h, index) => {
           const id = serviceIds[index];
           if (h.health !== 'unknown') {
+            const parsedUpdatedAt =
+              typeof h.updatedAt === 'number'
+                ? h.updatedAt
+                : typeof h.updatedAt === 'string'
+                  ? Date.parse(h.updatedAt)
+                  : NaN;
+            const updatedAt =
+              Number.isFinite(parsedUpdatedAt) && parsedUpdatedAt > 0
+                ? parsedUpdatedAt
+                : Date.now();
             lastStates[id] = {
               health: h.health,
               error: h.error,
-              updatedAt: h.updatedAt ?? Date.now(),
+              updatedAt,
+              lastSuccessAt: h.error ? undefined : updatedAt,
+              responseTimeMs: h.responseTimeMs,
             };
           }
         });
@@ -326,9 +314,7 @@ export const useSnapshots = create<SnapshotsStoreState>((set, get) => {
     }
 
     try {
-      const savedLast = await getItem<
-        Record<string, { health: 'ok' | 'warn' | 'bad'; error?: string; updatedAt: number }>
-      >('serviceLastStates', {});
+      const savedLast = await getItem<Record<string, LastServiceState>>('serviceLastStates', {});
       set({ lastStates: savedLast ?? {} });
     } catch {
       // ignore

@@ -27,8 +27,18 @@ export function toServiceViewModel(
     group: service.group,
     favorite: service.favorite,
     monitoringPaused: service.monitoringPaused,
+    alertsEnabled: service.alertsEnabled,
     health: state?.error ? 'bad' : (state?.data?.health ?? state?.persistedHealth ?? 'loading'),
     error: state?.error ?? state?.persistedError,
+    lastCheckedAt: state?.persistedUpdatedAt ?? state?.updatedAt,
+    lastSuccessAt:
+      state?.persistedLastSuccessAt ??
+      (state?.data
+        ? state.updatedAt
+        : state?.persistedHealth !== 'bad'
+          ? state?.persistedUpdatedAt
+          : undefined),
+    responseTimeMs: state?.persistedResponseTimeMs,
     stats: state?.data?.stats,
     actions: [],
   };

@@ -29,7 +29,8 @@ interface HealthResponse {
   serviceId?: string;
   health: 'ok' | 'warn' | 'bad' | 'unknown';
   error?: string;
-  updatedAt?: number;
+  updatedAt?: number | string;
+  responseTimeMs?: number;
 }
 
 /**
@@ -49,6 +50,7 @@ export interface CreateServiceBody {
   favorite?: boolean;
   group?: string;
   monitoringPaused?: boolean;
+  alertsEnabled?: boolean;
   token?: string;
   username?: string;
   password?: string;
@@ -69,6 +71,7 @@ export interface ServiceView {
   favorite: boolean;
   group?: string;
   monitoringPaused: boolean;
+  alertsEnabled: boolean;
 }
 
 /**
