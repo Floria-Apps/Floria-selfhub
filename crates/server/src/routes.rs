@@ -8,7 +8,74 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
 
-use crate::{ssrf, AppState};
+use crate::{pooled_store::PooledSqliteStore, ssrf, AppState};
+use floria_core::secrets::ServiceCredentials;
+
+fn read_credentials(state: &AppState, id: &str) -> Result<Option<ServiceCredentials>, StatusCode> {
+    state.secrets.get(id).map_err(|error| {
+        tracing::error!(service_id = %id, %error, "failed to read service credentials");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })
+}
+
+fn write_credentials(
+    state: &AppState,
+    id: &str,
+    credentials: Option<&ServiceCredentials>,
+    operation: &'static str,
+) -> Result<(), StatusCode> {
+    let result = match credentials {
+        Some(credentials) if !credentials.is_empty() => state.secrets.set(id, credentials),
+        _ => state.secrets.delete(id),
+    };
+    result.map_err(|error| {
+        tracing::error!(service_id = %id, operation, %error, "failed to update service credentials");
+        StatusCode::INTERNAL_SERVER_ERROR
+    })
+}
+
+fn restore_credentials(state: &AppState, id: &str, previous: Option<&ServiceCredentials>) {
+    if let Err(error) = write_credentials(state, id, previous, "rollback") {
+        tracing::error!(
+            service_id = %id,
+            status = %error,
+            "failed to roll back service credentials"
+        );
+    }
+}
+
+async fn persist_service(
+    store: PooledSqliteStore,
+    id: &str,
+    service: Value,
+) -> Result<(), StatusCode> {
+    match tokio::task::spawn_blocking(move || store.upsert_service(&service)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => {
+            tracing::error!(service_id = %id, %error, "failed to persist service");
+            Err(StatusCode::INTERNAL_SERVER_ERROR)
+        }
+        Err(error) => {
+            tracing::error!(service_id = %id, %error, "service persistence task failed");
+            Err(StatusCode::INTERNAL_SERVER_ERROR)
+        }
+    }
+}
+
+async fn remove_service(store: PooledSqliteStore, id: &str) -> Result<(), StatusCode> {
+    let service_id = id.to_string();
+    match tokio::task::spawn_blocking(move || store.delete_service(&service_id)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => {
+            tracing::error!(service_id = %id, %error, "failed to delete service");
+            Err(StatusCode::INTERNAL_SERVER_ERROR)
+        }
+        Err(error) => {
+            tracing::error!(service_id = %id, %error, "service deletion task failed");
+            Err(StatusCode::INTERNAL_SERVER_ERROR)
+        }
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,6 +100,8 @@ pub struct CreateServiceBody {
     pub group: Option<String>,
     #[serde(default)]
     pub monitoring_paused: Option<bool>,
+    #[serde(default)]
+    pub alerts_enabled: Option<bool>,
     #[serde(default)]
     pub token: Option<String>,
     #[serde(default)]
@@ -59,6 +128,7 @@ pub struct ServiceView {
     #[serde(default)]
     pub group: Option<String>,
     pub monitoring_paused: bool,
+    pub alerts_enabled: bool,
 }
 
 fn to_view(v: &Value) -> ServiceView {
@@ -92,6 +162,10 @@ fn to_view(v: &Value) -> ServiceView {
             .get("monitoringPaused")
             .and_then(|x| x.as_bool())
             .unwrap_or(false),
+        alerts_enabled: v
+            .get("alertsEnabled")
+            .and_then(|x| x.as_bool())
+            .unwrap_or(true),
     }
 }
 
@@ -128,6 +202,7 @@ pub async fn create_service(
         "baseUrl": body.base_url,
         "insecure": body.insecure.unwrap_or(false),
         "monitoringPaused": body.monitoring_paused.unwrap_or(false),
+        "alertsEnabled": body.alerts_enabled.unwrap_or(true),
     });
     if let Some(a) = body.alias {
         service["alias"] = serde_json::json!(a);
@@ -147,19 +222,20 @@ pub async fn create_service(
         username: body.username,
         password: body.password,
     };
-    if !creds.is_empty() {
-        state
-            .secrets
-            .set(&id, &creds)
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    }
+    let previous_credentials = if creds.is_empty() {
+        None
+    } else {
+        let previous = read_credentials(&state, &id)?;
+        write_credentials(&state, &id, Some(&creds), "set")?;
+        Some(previous)
+    };
 
-    let store = state.store.clone();
-    let svc = service.clone();
-    tokio::task::spawn_blocking(move || store.upsert_service(&svc))
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if let Err(error) = persist_service(state.store.clone(), &id, service.clone()).await {
+        if let Some(previous) = previous_credentials.as_ref() {
+            restore_credentials(&state, &id, previous.as_ref());
+        }
+        return Err(error);
+    }
 
     Ok(Json(to_view(&service)))
 }
@@ -198,6 +274,7 @@ pub async fn update_service(
         "baseUrl": body.base_url,
         "insecure": body.insecure.unwrap_or(false),
         "monitoringPaused": body.monitoring_paused.unwrap_or(false),
+        "alertsEnabled": body.alerts_enabled.unwrap_or(true),
     });
     if let Some(a) = body.alias {
         service["alias"] = serde_json::json!(a);
@@ -212,28 +289,37 @@ pub async fn update_service(
         service["group"] = serde_json::json!(g);
     }
 
-    if body.token.is_some() || body.username.is_some() || body.password.is_some() {
+    let credentials_changed =
+        body.token.is_some() || body.username.is_some() || body.password.is_some();
+    let mut previous_credentials = None;
+    let mut credentials_mutated = false;
+    if credentials_changed {
         let creds = floria_core::secrets::ServiceCredentials {
             token: body.token,
             username: body.username,
             password: body.password,
         };
+        let previous = read_credentials(&state, &id)?;
         if creds.is_empty() {
-            let _ = state.secrets.delete(&id);
+            if previous.is_some() {
+                write_credentials(&state, &id, None, "delete")?;
+                credentials_mutated = true;
+            }
         } else {
-            state
-                .secrets
-                .set(&id, &creds)
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            write_credentials(&state, &id, Some(&creds), "set")?;
+            credentials_mutated = true;
         }
+        previous_credentials = Some(previous);
     }
 
-    let store = state.store.clone();
-    let svc = service.clone();
-    tokio::task::spawn_blocking(move || store.upsert_service(&svc))
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if let Err(error) = persist_service(state.store.clone(), &id, service.clone()).await {
+        if credentials_mutated {
+            if let Some(previous) = previous_credentials.as_ref() {
+                restore_credentials(&state, &id, previous.as_ref());
+            }
+        }
+        return Err(error);
+    }
 
     Ok(Json(to_view(&service)))
 }
@@ -241,12 +327,19 @@ pub async fn update_service(
 pub async fn delete_service(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
-) -> StatusCode {
-    let store = state.store.clone();
-    let idc = id.clone();
-    let _ = tokio::task::spawn_blocking(move || store.delete_service(&idc)).await;
-    let _ = state.secrets.delete(&id);
-    StatusCode::NO_CONTENT
+) -> Result<StatusCode, StatusCode> {
+    let previous_credentials = read_credentials(&state, &id)?;
+    if previous_credentials.is_some() {
+        write_credentials(&state, &id, None, "delete")?;
+    }
+
+    if let Err(error) = remove_service(state.store.clone(), &id).await {
+        if previous_credentials.is_some() {
+            restore_credentials(&state, &id, previous_credentials.as_ref());
+        }
+        return Err(error);
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Carrega serviço + credenciais do estado; retorna erro padronizado.
@@ -273,6 +366,143 @@ async fn load_service_with_creds(
         .unwrap_or_default();
 
     Ok((svc, creds))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use floria_core::secrets::{SecretStore, ServiceCredentials};
+    use floria_core::storage::Store;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    struct TestSecretStore {
+        credentials: Mutex<HashMap<String, ServiceCredentials>>,
+        fail_delete: bool,
+    }
+
+    impl SecretStore for TestSecretStore {
+        fn get(&self, id: &str) -> Result<Option<ServiceCredentials>, String> {
+            Ok(self.credentials.lock().unwrap().get(id).cloned())
+        }
+
+        fn set(&self, id: &str, credentials: &ServiceCredentials) -> Result<(), String> {
+            self.credentials
+                .lock()
+                .unwrap()
+                .insert(id.to_string(), credentials.clone());
+            Ok(())
+        }
+
+        fn delete(&self, id: &str) -> Result<(), String> {
+            if self.fail_delete {
+                return Err("delete failed".into());
+            }
+            self.credentials.lock().unwrap().remove(id);
+            Ok(())
+        }
+    }
+
+    fn app_state(fail_secret_delete: bool) -> (Arc<AppState>, Arc<TestSecretStore>) {
+        let store = PooledSqliteStore::open(":memory:", 1).expect("store should open");
+        let secrets = Arc::new(TestSecretStore {
+            fail_delete: fail_secret_delete,
+            ..Default::default()
+        });
+        let (poll_trigger, _poll_receiver) = tokio::sync::mpsc::channel(1);
+        let state = Arc::new(AppState {
+            store,
+            secrets: secrets.clone(),
+            admin_password: String::new(),
+            poll_interval_secs: 60,
+            poll_trigger,
+        });
+        (state, secrets)
+    }
+
+    fn test_service() -> Value {
+        serde_json::json!({
+            "id": "service-1",
+            "type": "gatus",
+            "name": "Gatus",
+            "baseUrl": "http://localhost:8080",
+        })
+    }
+
+    #[test]
+    fn service_view_defaults_alerts_on_for_legacy_services_and_preserves_opt_out() {
+        let mut service = test_service();
+        assert!(to_view(&service).alerts_enabled);
+
+        service["alertsEnabled"] = serde_json::json!(false);
+        assert!(!to_view(&service).alerts_enabled);
+    }
+
+    #[tokio::test]
+    async fn delete_reports_secret_failure_without_removing_service() {
+        let (state, secrets) = app_state(true);
+        state
+            .store
+            .upsert_service(&test_service())
+            .expect("service should save");
+        secrets
+            .set(
+                "service-1",
+                &ServiceCredentials {
+                    token: Some("secret".into()),
+                    ..Default::default()
+                },
+            )
+            .expect("credentials should save");
+
+        let result = delete_service(State(state.clone()), Path("service-1".into())).await;
+
+        assert_eq!(result, Err(StatusCode::INTERNAL_SERVER_ERROR));
+        assert_eq!(state.store.list_services().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn delete_removes_service_state_history_and_credentials() {
+        let (state, secrets) = app_state(false);
+        state
+            .store
+            .upsert_service(&test_service())
+            .expect("service should save");
+        state
+            .store
+            .set_service_state("service-1", "good", None, None)
+            .expect("state should save");
+        state
+            .store
+            .append_history_sample("service-1", 1, "good", &[])
+            .expect("history should save");
+        secrets
+            .set(
+                "service-1",
+                &ServiceCredentials {
+                    token: Some("secret".into()),
+                    ..Default::default()
+                },
+            )
+            .expect("credentials should save");
+
+        let result = delete_service(State(state.clone()), Path("service-1".into())).await;
+
+        assert_eq!(result, Ok(StatusCode::NO_CONTENT));
+        assert!(state.store.list_services().unwrap().is_empty());
+        assert!(state
+            .store
+            .get_service_state("service-1")
+            .unwrap()
+            .is_none());
+        assert!(state
+            .store
+            .get_history_samples("service-1", i64::MAX, 10, 0)
+            .unwrap()
+            .is_empty());
+        assert!(secrets.get("service-1").unwrap().is_none());
+    }
 }
 
 /// Constrói config específico do serviço e chama função de snapshot do core.
@@ -646,10 +876,12 @@ pub async fn health(
 }
 
 pub async fn poll_now(State(state): State<Arc<AppState>>) -> StatusCode {
-    if state.poll_trigger.send(()).is_err() {
-        return StatusCode::INTERNAL_SERVER_ERROR;
+    match state.poll_trigger.try_send(()) {
+        Ok(()) | Err(tokio::sync::mpsc::error::TrySendError::Full(())) => StatusCode::OK,
+        Err(tokio::sync::mpsc::error::TrySendError::Closed(())) => {
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
     }
-    StatusCode::OK
 }
 
 /// Healthcheck público (sem auth) — usado por Docker, load balancers, uptime monitoring.

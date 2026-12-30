@@ -61,7 +61,8 @@ impl PooledSqliteStore {
                  service_id TEXT PRIMARY KEY NOT NULL,
                  health TEXT NOT NULL,
                  error TEXT,
-                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                 response_time_ms INTEGER
              );
              CREATE TABLE IF NOT EXISTS history_samples (
                  id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -73,6 +74,17 @@ impl PooledSqliteStore {
              );
              CREATE INDEX IF NOT EXISTS idx_history_service_id_at ON history_samples(service_id, at);",
         )?;
+        let has_response_time = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('service_state') WHERE name = 'response_time_ms'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?;
+        if has_response_time == 0 {
+            conn.execute(
+                "ALTER TABLE service_state ADD COLUMN response_time_ms INTEGER",
+                [],
+            )?;
+        }
         Ok(())
     }
 
@@ -117,14 +129,11 @@ impl Store for PooledSqliteStore {
     fn list_services(&self) -> Result<Vec<Value>, Box<dyn Error + Send + Sync>> {
         let conn = self.conn()?;
         let mut stmt = conn.prepare("SELECT value FROM services")?;
-        let rows = stmt.query_map([], |row| {
-            let value: String = row.get(0)?;
-            Ok(serde_json::from_str::<Value>(&value).unwrap_or(Value::Null))
-        })?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
 
         let mut services = Vec::new();
         for row in rows {
-            services.push(row?);
+            services.push(serde_json::from_str::<Value>(&row?)?);
         }
         Ok(services)
     }
@@ -143,47 +152,22 @@ impl Store for PooledSqliteStore {
             rusqlite::params![id, value],
         )?;
 
-        // Sincroniza campos principais para índices/consultas rápidas
-        let _name = service.get("name").and_then(|v| v.as_str()).unwrap_or("");
-        let _service_type = service.get("type").and_then(|v| v.as_str()).unwrap_or("");
-        let _base_url = service
-            .get("baseUrl")
-            .and_then(|v| v.as_str())
-            .unwrap_or("");
-        let _insecure = service
-            .get("insecure")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let _monitoring_paused = service
-            .get("monitoringPaused")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let _alias = service.get("alias").and_then(|v| v.as_str());
-        let _slug = service.get("slug").and_then(|v| v.as_str());
-        let _favorite = service
-            .get("favorite")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let _group = service.get("group").and_then(|v| v.as_str());
-
-        conn.execute(
-            "INSERT OR REPLACE INTO services (id, value, updated_at) VALUES (?1, ?2, CURRENT_TIMESTAMP)",
-            rusqlite::params![id, value],
-        )?;
         Ok(())
     }
 
     fn delete_service(&self, id: &str) -> Result<(), Box<dyn Error + Send + Sync>> {
-        let conn = self.conn()?;
-        conn.execute("DELETE FROM services WHERE id = ?1", rusqlite::params![id])?;
-        conn.execute(
+        let mut conn = self.conn()?;
+        let tx = conn.transaction()?;
+        tx.execute(
             "DELETE FROM service_state WHERE service_id = ?1",
             rusqlite::params![id],
         )?;
-        conn.execute(
+        tx.execute(
             "DELETE FROM history_samples WHERE service_id = ?1",
             rusqlite::params![id],
         )?;
+        tx.execute("DELETE FROM services WHERE id = ?1", rusqlite::params![id])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -191,13 +175,20 @@ impl Store for PooledSqliteStore {
         let conn = self.conn()?;
         let row = conn
             .query_row(
-                "SELECT health, error, updated_at FROM service_state WHERE service_id = ?1",
+                "SELECT health, error,
+                    CASE
+                        WHEN typeof(updated_at) = 'integer' THEN updated_at
+                        ELSE COALESCE(CAST(strftime('%s', updated_at) AS INTEGER) * 1000, 0)
+                    END,
+                    response_time_ms
+                 FROM service_state WHERE service_id = ?1",
                 rusqlite::params![id],
                 |row| {
                     Ok(serde_json::json!({
                         "health": row.get::<_, String>(0)?,
                         "error": row.get::<_, Option<String>>(1)?,
-                        "updatedAt": row.get::<_, String>(2)?,
+                        "updatedAt": row.get::<_, i64>(2)?,
+                        "responseTimeMs": row.get::<_, Option<i64>>(3)?,
                     }))
                 },
             )
@@ -210,12 +201,18 @@ impl Store for PooledSqliteStore {
         id: &str,
         health: &str,
         error: Option<&str>,
+        response_time_ms: Option<i64>,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
         let conn = self.conn()?;
         conn.execute(
-            "INSERT INTO service_state (service_id, health, error, updated_at) VALUES (?1, ?2, ?3, CURRENT_TIMESTAMP)
-             ON CONFLICT(service_id) DO UPDATE SET health = ?2, error = ?3, updated_at = CURRENT_TIMESTAMP",
-            rusqlite::params![id, health, error],
+            "INSERT INTO service_state (service_id, health, error, updated_at, response_time_ms)
+             VALUES (?1, ?2, ?3, CURRENT_TIMESTAMP, ?4)
+             ON CONFLICT(service_id) DO UPDATE SET
+                 health = excluded.health,
+                 error = excluded.error,
+                 updated_at = CURRENT_TIMESTAMP,
+                 response_time_ms = excluded.response_time_ms",
+            rusqlite::params![id, health, error, response_time_ms],
         )?;
         Ok(())
     }
@@ -254,18 +251,143 @@ impl Store for PooledSqliteStore {
              WHERE service_id = ?1 AND at >= ?2
              ORDER BY at DESC LIMIT ?3 OFFSET ?4",
         )?;
-        let rows = stmt.query_map(rusqlite::params![service_id, cutoff, limit, offset], |row| {
-            Ok(serde_json::json!({
-                "at": row.get::<_, i64>(0)?,
-                "health": row.get::<_, String>(1)?,
-                "stats": serde_json::from_str::<Value>(&row.get::<_, String>(2)?).unwrap_or(Value::Null),
-            }))
-        })?;
+        let rows = stmt.query_map(
+            rusqlite::params![service_id, cutoff, limit, offset],
+            |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )?;
 
         let mut samples = Vec::new();
         for row in rows {
-            samples.push(row?);
+            let (at, health, stats_json) = row?;
+            let stats = serde_json::from_str::<Value>(&stats_json)?;
+            samples.push(serde_json::json!({
+                "at": at,
+                "health": health,
+                "stats": stats,
+            }));
         }
         Ok(samples)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PooledSqliteStore;
+    use floria_core::storage::Store;
+    use r2d2_sqlite::rusqlite;
+    use serde_json::{json, Value};
+
+    fn service() -> Value {
+        json!({
+            "id": "service-1",
+            "type": "gatus",
+            "name": "Gatus",
+            "baseUrl": "http://localhost:8080",
+        })
+    }
+
+    #[test]
+    fn deleting_service_removes_history_and_state_before_service() {
+        let store = PooledSqliteStore::open(":memory:", 1).expect("store should open");
+        store
+            .upsert_service(&service())
+            .expect("service should save");
+        store
+            .set_service_state("service-1", "good", None, Some(52))
+            .expect("state should save");
+        let state = store
+            .get_service_state("service-1")
+            .expect("state should load")
+            .expect("state should exist");
+        assert!(state["updatedAt"].as_i64().is_some_and(|at| at > 0));
+        assert_eq!(state["responseTimeMs"], 52);
+        store
+            .append_history_sample("service-1", 1, "good", &[])
+            .expect("history should save");
+
+        store
+            .delete_service("service-1")
+            .expect("service and dependent data should delete");
+
+        assert!(store
+            .list_services()
+            .expect("services should load")
+            .is_empty());
+        assert!(store
+            .get_service_state("service-1")
+            .expect("state should load")
+            .is_none());
+        assert!(store
+            .get_history_samples("service-1", i64::MAX, 10, 0)
+            .expect("history should load")
+            .is_empty());
+    }
+
+    #[test]
+    fn updating_service_with_history_does_not_replace_the_parent_row() {
+        let store = PooledSqliteStore::open(":memory:", 1).expect("store should open");
+        store
+            .upsert_service(&service())
+            .expect("service should save");
+        store
+            .append_history_sample("service-1", 1, "good", &[])
+            .expect("history should save");
+        let mut updated = service();
+        updated["name"] = json!("Updated Gatus");
+
+        store
+            .upsert_service(&updated)
+            .expect("service should update without replacing its row");
+
+        assert_eq!(
+            store.list_services().expect("services should load")[0]["name"],
+            "Updated Gatus"
+        );
+    }
+
+    #[test]
+    fn malformed_persisted_service_json_returns_an_error() {
+        let store = PooledSqliteStore::open(":memory:", 1).expect("store should open");
+        let conn = store.conn().expect("connection should be available");
+        conn.execute(
+            "INSERT INTO services (id, value) VALUES (?1, ?2)",
+            rusqlite::params!["service-1", "{invalid"],
+        )
+        .expect("corrupt row should insert");
+        drop(conn);
+
+        assert!(store.list_services().is_err());
+    }
+
+    #[test]
+    fn malformed_history_stats_return_an_error() {
+        let store = PooledSqliteStore::open(":memory:", 1).expect("store should open");
+        store
+            .upsert_service(&service())
+            .expect("service should save");
+        let conn = store.conn().expect("connection should be available");
+        conn.execute(
+            "INSERT INTO history_samples (service_id, at, health, stats) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params!["service-1", current_time_ms(), "good", "{invalid"],
+        )
+        .expect("corrupt row should insert");
+        drop(conn);
+
+        assert!(store
+            .get_history_samples("service-1", i64::MAX, 10, 0)
+            .is_err());
+    }
+
+    fn current_time_ms() -> i64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock should be after Unix epoch")
+            .as_millis() as i64
     }
 }

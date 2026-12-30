@@ -33,7 +33,7 @@ pub struct AppState {
     pub admin_password: String,
     pub poll_interval_secs: u64,
     /// Dispara um ciclo de polling imediato no worker de background.
-    pub poll_trigger: tokio::sync::mpsc::UnboundedSender<()>,
+    pub poll_trigger: tokio::sync::mpsc::Sender<()>,
 }
 
 /// Worker de polling em thread própria (runtime current-thread), para que as
@@ -43,8 +43,8 @@ fn start_poll_worker(
     store: PooledSqliteStore,
     secrets: Arc<dyn SecretStore>,
     interval_secs: u64,
-) -> tokio::sync::mpsc::UnboundedSender<()> {
-    let (trigger_tx, trigger_rx) = tokio::sync::mpsc::unbounded_channel();
+) -> tokio::sync::mpsc::Sender<()> {
+    let (trigger_tx, trigger_rx) = tokio::sync::mpsc::channel(1);
     thread::spawn(move || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -52,14 +52,17 @@ fn start_poll_worker(
             .expect("poll worker runtime");
         runtime.block_on(async move {
             let mut trigger = trigger_rx;
+            let mut trigger_open = true;
             let interval = std::time::Duration::from_secs(interval_secs);
             loop {
                 tokio::select! {
                     _ = tokio::time::sleep(interval) => {}
-                    immediate = trigger.recv() => {
+                    immediate = trigger.recv(), if trigger_open => {
                         if immediate.is_none() {
-                            // Envolvedores todos caíram: mantém o loop (intervalo segue valendo).
+                            // Keep periodic polling without spinning after the sender is dropped.
                             tracing::warn!("poll trigger channel closed; continuing on interval only");
+                            trigger_open = false;
+                            continue;
                         }
                     }
                 }
