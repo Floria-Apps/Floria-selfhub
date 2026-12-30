@@ -20,6 +20,7 @@ pub trait Store: Send + Sync + 'static {
         id: &str,
         health: &str,
         error: Option<&str>,
+        response_time_ms: Option<i64>,
     ) -> Result<(), Box<dyn Error + Send + Sync>>;
     fn append_history_sample(
         &self,
@@ -71,8 +72,10 @@ impl Store for SqliteStore {
         id: &str,
         health: &str,
         error: Option<&str>,
+        response_time_ms: Option<i64>,
     ) -> Result<(), Box<dyn Error + Send + Sync>> {
-        SqliteStore::set_service_state(self, id, health, error).map_err(Into::into)
+        SqliteStore::set_service_state(self, id, health, error, response_time_ms)
+            .map_err(Into::into)
     }
 
     fn append_history_sample(

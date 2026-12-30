@@ -48,11 +48,24 @@ impl SqliteStore {
                  service_id TEXT PRIMARY KEY,
                  health TEXT NOT NULL,
                  error TEXT,
-                 updated_at INTEGER NOT NULL
+                 updated_at INTEGER NOT NULL,
+                 response_time_ms INTEGER
              );",
         )?;
 
         let conn = connection;
+        let has_response_time = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('service_state') WHERE name = 'response_time_ms'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )?;
+        if has_response_time == 0 {
+            conn.execute(
+                "ALTER TABLE service_state ADD COLUMN response_time_ms INTEGER",
+                [],
+            )?;
+        }
+
         let count: i64 = conn
             .query_row("SELECT COUNT(*) FROM services", [], |row| row.get(0))
             .unwrap_or(0);
@@ -300,7 +313,8 @@ impl SqliteStore {
             .map_err(|_| "Database connection is unavailable".to_string())?;
         connection
             .query_row(
-                "SELECT service_id, health, error, updated_at FROM service_state WHERE service_id = ?1",
+                "SELECT service_id, health, error, updated_at, response_time_ms
+                 FROM service_state WHERE service_id = ?1",
                 params![service_id],
                 |row| {
                     Ok(serde_json::json!({
@@ -308,6 +322,7 @@ impl SqliteStore {
                         "health": row.get::<_, String>(1)?,
                         "error": row.get::<_, Option<String>>(2)?,
                         "updatedAt": row.get::<_, i64>(3).unwrap_or(0),
+                        "responseTimeMs": row.get::<_, Option<i64>>(4)?,
                     }))
                 },
             )
@@ -320,6 +335,7 @@ impl SqliteStore {
         service_id: &str,
         health: &str,
         error: Option<&str>,
+        response_time_ms: Option<i64>,
     ) -> Result<(), String> {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -331,13 +347,14 @@ impl SqliteStore {
             .map_err(|_| "Database connection is unavailable".to_string())?;
         connection
             .execute(
-                "INSERT INTO service_state (service_id, health, error, updated_at)
-                 VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO service_state (service_id, health, error, updated_at, response_time_ms)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
                  ON CONFLICT(service_id) DO UPDATE SET
                      health = excluded.health,
                      error = excluded.error,
-                     updated_at = excluded.updated_at",
-                params![service_id, health, error, now],
+                     updated_at = excluded.updated_at,
+                     response_time_ms = excluded.response_time_ms",
+                params![service_id, health, error, now, response_time_ms],
             )
             .map(|_| ())
             .map_err(|error| format!("Could not update service state: {error}"))
@@ -531,9 +548,10 @@ mod tests {
     #[test]
     fn service_state_and_history_round_trip() {
         let store = SqliteStore::open(":memory:").expect("database should open");
-        store.set_service_state("s1", "ok", None).unwrap();
+        store.set_service_state("s1", "ok", None, Some(87)).unwrap();
         let st = store.get_service_state("s1").unwrap().unwrap();
         assert_eq!(st.get("health").unwrap(), "ok");
+        assert_eq!(st.get("responseTimeMs").unwrap(), 87);
 
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

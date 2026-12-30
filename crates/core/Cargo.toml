@@ -14,7 +14,7 @@ futures = "0.3"
 md5 = "0.7"
 uuid = { version = "1", features = ["v4"] }
 ts-rs = "12.0.1"
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
 base64 = "0.22"
 url = "2"
 
