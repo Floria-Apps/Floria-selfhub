@@ -7,7 +7,7 @@ type DataSectionProps = {
   onExport: () => void;
   onReset: () => void;
 
-  onImport: (text: string) => boolean;
+  onImport: (text: string) => Promise<boolean>;
   onConfirmRemoveAll: () => void;
 };
 
@@ -19,6 +19,7 @@ export function DataSection({
   onConfirmRemoveAll,
 }: DataSectionProps) {
   const [importText, setImportText] = useState('');
+  const [importing, setImporting] = useState(false);
 
   return (
     <Section
@@ -54,9 +55,14 @@ export function DataSection({
       <div className="mt-2 flex justify-end">
         <ActionButton
           icon="material-symbols:upload-rounded"
-          disabled={!importText.trim()}
-          onClick={() => {
-            if (onImport(importText)) setImportText('');
+          disabled={!importText.trim() || importing}
+          onClick={async () => {
+            setImporting(true);
+            try {
+              if (await onImport(importText)) setImportText('');
+            } finally {
+              setImporting(false);
+            }
           }}
         >
           {t('settings.importBtn')}

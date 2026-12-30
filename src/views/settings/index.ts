@@ -7,5 +7,4 @@ export { ServicesSection } from './ServicesSection';
 export { DataSection } from './DataSection';
 export { AboutSection } from './AboutSection';
 export { ConfirmDialog } from './ConfirmDialog';
-export { CollapsibleSection } from './CollapsibleSection';
 export { useUpdateCheck } from './useUpdateCheck';

@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { Select, TextField } from '@/components/ui';
-import { AppButton, AppIconButton, Avatar, Badge, StatusBadge } from '@/components/ui';
+import { AppButton, AppIconButton, Avatar, StatusBadge } from '@/components/ui';
 import { Section, displayName, type Service, type Translate } from '@/views/shared/types';
 import { Icon } from '@/components/ui/icon';
 import { cn } from '@/lib/m3e/cn';
@@ -21,46 +21,47 @@ const ServiceItem = memo(function ServiceItem({
   onConfirmRemove,
 }: ServiceItemProps) {
   const [alias, setAlias] = useState(s.alias ?? '');
+  const [editDetails, setEditDetails] = useState(false);
 
   useEffect(() => {
     setAlias(s.alias ?? '');
   }, [s.alias]);
 
+  const status = s.monitoringPaused || s.health === 'paused' ? 'paused' : s.health;
+
   return (
     <li
       className={cn(
-        'bg-surface-container-high shadow-elevation-1 min-w-0 rounded-3xl p-4',
-        s.monitoringPaused && 'ring-secondary/30 ring-1'
+        'bg-surface border-outline-variant/60 min-w-0 border-b border-l-2 px-3 py-3 last:border-b-0 sm:px-4',
+        s.monitoringPaused ? 'border-l-secondary bg-secondary-container/20' : 'border-l-transparent'
       )}
       style={{ contain: 'layout style paint' }}
     >
-      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-start">
-        <div className="flex min-w-0 items-start gap-3">
+      <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
           <Avatar src={s.logo} alt={displayName(s)} size="md" rounded={true} fallback={s.icon} />
           <button
             type="button"
             onClick={() => onOpen(s.id)}
-            className="focus-visible:focus-ring hover:bg-surface-container min-w-0 flex-1 rounded-lg p-2 text-left"
+            className="focus-visible:focus-ring hover:bg-surface-container min-w-0 flex-1 rounded-xl px-2 py-1.5 text-left"
           >
-            <div className="flex min-w-0 flex-wrap items-center gap-2">
-              <span className="block max-w-full min-w-0 truncate font-medium">
+            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="text-title-small block max-w-full min-w-0 truncate font-medium">
                 {displayName(s)}
               </span>
-              <StatusBadge state={s.health} />
-              {s.monitoringPaused && (
-                <Badge variant="warning" icon="material-symbols:pause-circle-rounded" size="small">
-                  {t('settings.monitoringPaused')}
-                </Badge>
-              )}
-            </div>
-            <small className="text-on-surface-variant mt-1 block truncate">
+              <StatusBadge
+                state={status}
+                label={t(status === 'paused' ? 'settings.monitoringPaused' : `state.${status}`)}
+              />
+            </span>
+            <span className="text-body-small text-on-surface-variant mt-0.5 block truncate">
               {s.typeLabel}
-              {hideAddresses ? '' : `, ${s.baseUrl}`}
-            </small>
+              {!hideAddresses && `, ${s.baseUrl}`}
+            </span>
           </button>
         </div>
         <div
-          className="flex shrink-0 items-center justify-end gap-1 sm:justify-self-end"
+          className="flex shrink-0 items-center justify-end gap-1"
           role="group"
           aria-label={t('settings.serviceActions')}
         >
@@ -82,7 +83,9 @@ const ServiceItem = memo(function ServiceItem({
             icon={
               s.favorite ? 'material-symbols:star-rounded' : 'material-symbols:star-outline-rounded'
             }
-            label={t(s.favorite ? 'home.unfavorite' : 'home.favorite')}
+            label={t(s.favorite ? 'home.unfavorite' : 'home.favorite', {
+              name: displayName(s),
+            })}
             onClick={() => onOrganize(s.id, !s.favorite)}
             pressed={s.favorite}
             variant={s.favorite ? 'tonal' : 'standard'}
@@ -100,28 +103,49 @@ const ServiceItem = memo(function ServiceItem({
           />
         </div>
       </div>
-      <div className="mt-3 grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
-        <TextField
-          label={t('settings.alias')}
-          value={alias}
-          onChange={(event) => setAlias(event.target.value)}
-          onBlur={() => {
-            const nextAlias = alias.trim();
-            if (nextAlias !== (s.alias?.trim() ?? '')) onAlias(s.id, nextAlias);
-          }}
-          placeholder={t('settings.aliasPlaceholder')}
-          helperText={t('settings.aliasHelper')}
-        />
-        <Select
-          id={`settings-group-${s.id}`}
-          label={t('settings.group')}
-          options={selectOptions}
-          value={s.group ?? ''}
-          onChange={(value) => onGroup(s.id, value)}
-          helperText={t('settings.groupHelper')}
-          searchable
-          searchPlaceholder={t('settings.searchGroups')}
-        />
+      <div className="mt-1 pl-14">
+        <button
+          type="button"
+          aria-expanded={editDetails}
+          aria-controls={`service-details-${s.id}`}
+          onClick={() => setEditDetails((open) => !open)}
+          className="text-label-medium text-on-surface-variant hover:text-on-surface focus-visible:focus-ring inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 transition-colors"
+        >
+          <Icon icon="material-symbols:tune-rounded" size={18} aria-hidden="true" />
+          {t('settings.editAliasAndGroup')}
+          <Icon
+            icon="material-symbols:expand-more-rounded"
+            size={18}
+            className={cn('transition-transform', editDetails && 'rotate-180')}
+            aria-hidden="true"
+          />
+        </button>
+        {editDetails && (
+          <div
+            id={`service-details-${s.id}`}
+            className="bg-surface-container-low mt-2 grid min-w-0 grid-cols-1 gap-3 rounded-2xl p-3 sm:grid-cols-2"
+          >
+            <TextField
+              label={t('settings.alias')}
+              value={alias}
+              onChange={(event) => setAlias(event.target.value)}
+              onBlur={() => {
+                const nextAlias = alias.trim();
+                if (nextAlias !== (s.alias?.trim() ?? '')) onAlias(s.id, nextAlias);
+              }}
+              placeholder={t('settings.aliasPlaceholder')}
+            />
+            <Select
+              id={`settings-group-${s.id}`}
+              label={t('settings.group')}
+              options={selectOptions}
+              value={s.group ?? ''}
+              onChange={(value) => onGroup(s.id, value)}
+              searchable
+              searchPlaceholder={t('settings.searchGroups')}
+            />
+          </div>
+        )}
       </div>
     </li>
   );
@@ -187,15 +211,14 @@ const VirtualizedServiceList = memo(function VirtualizedServiceList({
   const virtualizer = useVirtualizer({
     count: services.length,
     getScrollElement: () => parentRef.current,
-    estimateSize: () => 150,
+    estimateSize: () => 92,
     overscan: 4,
   });
 
-  // If few items, render normally to keep simple layout/flow.
   if (services.length <= 8) {
     return (
       <ul
-        className="bg-surface-container flex min-w-0 flex-col gap-3 rounded-2xl"
+        className="border-outline-variant/70 bg-surface flex min-w-0 flex-col overflow-hidden rounded-2xl border"
         role="list"
         aria-label={t('settings.servicesList')}
       >
@@ -222,7 +245,7 @@ const VirtualizedServiceList = memo(function VirtualizedServiceList({
   return (
     <div
       ref={parentRef}
-      className="bg-surface-container min-w-0 rounded-2xl"
+      className="border-outline-variant/70 bg-surface min-w-0 overflow-auto rounded-2xl border"
       style={{ maxHeight: '60vh', overflow: 'auto' }}
       role="list"
       aria-label={t('settings.servicesList')}
@@ -247,7 +270,6 @@ const VirtualizedServiceList = memo(function VirtualizedServiceList({
                 left: 0,
                 width: '100%',
                 transform: `translateY(${virtualItem.start}px)`,
-                paddingBottom: '0.75rem',
               }}
             >
               <ServiceItem
@@ -306,7 +328,7 @@ export const ServicesSection = memo(function ServicesSection({
 
     for (const service of allServices) {
       if (service.favorite) favoriteCount += 1;
-      if (service.monitoringPaused) pausedCount += 1;
+      if (service.monitoringPaused || service.health === 'paused') pausedCount += 1;
       if (service.group) usedGroups.add(service.group.toLowerCase());
     }
 
@@ -378,21 +400,24 @@ export const ServicesSection = memo(function ServicesSection({
       hideHeader
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <AppButton
-          icon="material-symbols:add-rounded"
-          className="bg-primary text-on-primary shadow-sm"
-          onClick={onAdd}
-        >
-          {t('service.add')}
-        </AppButton>
-        <div className="text-on-surface-variant flex min-w-0 items-center gap-2 text-sm">
-          <Icon icon="material-symbols:filter-list-rounded" size={16} />
+        <div className="text-on-surface-variant flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
           <span>
             {isSearching
               ? t('settings.filteredResults', { count: services.length, total: allServices.length })
               : t('settings.totalServices', { count: allServices.length })}
           </span>
+          <span>{t('settings.favoriteCount', { count: stats.favoriteCount })}</span>
+          <span>{t('settings.pausedCount', { count: stats.pausedCount })}</span>
+          <span>{t('settings.groupCount', { count: stats.groupCount })}</span>
         </div>
+        <AppButton
+          icon="material-symbols:add-rounded"
+          className="bg-primary text-on-primary shadow-sm"
+          onClick={onAdd}
+          size="small"
+        >
+          {t('service.add')}
+        </AppButton>
       </div>
 
       <VirtualizedServiceList
@@ -408,22 +433,6 @@ export const ServicesSection = memo(function ServicesSection({
         onMonitoring={onMonitoring}
         onConfirmRemove={onConfirmRemove}
       />
-
-      {/* Quick stats */}
-      <div className="text-on-surface-variant mt-4 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-        <div className="flex items-center gap-2">
-          <Icon icon="material-symbols:favorite-rounded" size={16} className="text-primary" />
-          <span>{t('settings.favoriteCount', { count: stats.favoriteCount })}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <Icon icon="material-symbols:pause-circle-rounded" size={16} className="text-warning" />
-          <span>{t('settings.pausedCount', { count: stats.pausedCount })}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <Icon icon="material-symbols:folder-rounded" size={16} />
-          <span>{t('settings.groupCount', { count: stats.groupCount })}</span>
-        </div>
-      </div>
     </Section>
   );
 });

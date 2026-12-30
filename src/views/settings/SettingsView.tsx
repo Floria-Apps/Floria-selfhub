@@ -9,12 +9,12 @@ import {
   DataSection,
   AboutSection,
   ConfirmDialog,
-  CollapsibleSection,
 } from './index';
 import { type Service, type Translate, identityTranslate } from '@/views/shared/types';
 import { DropdownMenu, AppIconButton, TextField, Kbd, KbdGroup, Dialog } from '@/components/ui';
 import { Icon } from '@/components/ui/icon';
 import { cn } from '@/lib/m3e/cn';
+import { SettingsPanel } from './SettingsPanel';
 
 const nav = [
   { id: 'appearance', icon: 'material-symbols:palette-rounded' },
@@ -134,40 +134,34 @@ const SettingsHeader = memo(function SettingsHeader({
 // 2. SettingsNavigation Component
 const SettingsNavigation = memo(function SettingsNavigation({
   t,
-  expandedSections,
-  onToggleSection,
-  scrollTo,
+  activeSection,
+  onSelectSection,
 }: {
   t: Translate;
-  expandedSections: Record<string, boolean>;
-  onToggleSection: (id: string) => void;
-  scrollTo: (id: string) => void;
+  activeSection: string;
+  onSelectSection: (id: string) => void;
 }) {
   return (
-    <div className="bg-surface-container/90 shadow-elevation-1 sticky top-0 z-20 min-w-0 rounded-2xl px-2 py-1 backdrop-blur-md">
+    <div className="bg-surface-container/90 shadow-elevation-1 min-w-0 rounded-2xl px-2 py-1 backdrop-blur-md lg:sticky lg:top-2 lg:z-20 lg:self-start">
       <nav
         aria-label={t('settings.quickNav')}
-        className="flex min-w-0 scrollbar-none flex-nowrap gap-2 overflow-x-auto overscroll-x-contain py-1 [&::-webkit-scrollbar]:hidden"
+        className="flex min-w-0 scrollbar-none flex-nowrap gap-2 overflow-x-auto overscroll-x-contain py-1 lg:flex-col lg:overflow-visible [&::-webkit-scrollbar]:hidden"
       >
         {nav.map((n) => {
           const labelKey = 'key' in n && n.key ? n.key : `settings.${n.id}`;
-          const isActive = expandedSections[n.id] ?? false;
+          const isActive = activeSection === n.id;
           return (
             <button
               key={n.id}
               type="button"
-              aria-expanded={isActive}
-              aria-controls={`settings-panel-${n.id}`}
+              aria-current={isActive ? 'page' : undefined}
               className={cn(
-                'group text-label-large focus-visible:focus-ring flex min-h-10 shrink-0 items-center gap-2 rounded-full border px-3 py-2 font-medium transition-colors',
+                'group text-label-large focus-visible:focus-ring flex min-h-10 shrink-0 items-center gap-2 rounded-full border px-3 py-2 font-medium transition-colors lg:w-full lg:justify-start lg:rounded-xl',
                 isActive
                   ? 'bg-secondary-container text-on-secondary-container border-transparent'
                   : 'border-outline-variant text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface'
               )}
-              onClick={() => {
-                onToggleSection(n.id);
-                scrollTo(n.id);
-              }}
+              onClick={() => onSelectSection(n.id)}
             >
               <Icon
                 icon={n.icon}
@@ -196,8 +190,7 @@ const SettingsSections = memo(function SettingsSections({
   preferences,
   t,
   searchQuery,
-  expandedSections,
-  onToggleSection,
+  activeSections,
   onAdd,
   onOpen,
   onEdit,
@@ -219,8 +212,7 @@ const SettingsSections = memo(function SettingsSections({
   preferences: Record<string, string | number | boolean>;
   t: Translate;
   searchQuery: string;
-  expandedSections: Record<string, boolean>;
-  onToggleSection: (id: string) => void;
+  activeSections: string[];
   onAdd?: () => void;
   onOpen?: (id: string) => void;
   onEdit?: (id: string) => void;
@@ -232,88 +224,90 @@ const SettingsSections = memo(function SettingsSections({
   onRemoveGroup?: (group: string) => void;
   onExport?: () => void;
   onReset?: () => void;
-  onImport?: (text: string) => boolean;
+  onImport?: (text: string) => Promise<boolean>;
   onPreference?: (key: string, value: string | number | boolean) => void;
   setConfirm: (id: string) => void;
 }) {
   return (
     <div className="flex flex-col gap-4">
-      {nav.map((n) => (
-        <CollapsibleSection
-          key={n.id}
-          id={n.id}
-          title={t('key' in n && n.key ? n.key : `settings.${n.id}`)}
-          icon={n.icon}
-          expanded={expandedSections[n.id] ?? false}
-          onToggle={() => onToggleSection(n.id)}
-          searchQuery={searchQuery}
-          t={t}
-        >
-          {(() => {
-            switch (n.id) {
-              case 'appearance':
-                return (
-                  <AppearanceSection preferences={preferences} t={t} onPreference={onPreference!} />
-                );
-              case 'language':
-                return (
-                  <LanguageSection preferences={preferences} t={t} onPreference={onPreference!} />
-                );
-              case 'privacy':
-                return (
-                  <PrivacySection preferences={preferences} t={t} onPreference={onPreference!} />
-                );
-              case 'behavior':
-                return (
-                  <BehaviorSection preferences={preferences} t={t} onPreference={onPreference!} />
-                );
-              case 'groups':
-                return (
-                  <GroupsSection
-                    groups={groups}
-                    t={t}
-                    onCreateGroup={onCreateGroup!}
-                    onRemoveGroup={onRemoveGroup!}
-                    searchQuery={searchQuery}
-                  />
-                );
-              case 'services':
-                return (
-                  <ServicesSection
-                    services={filteredServices}
-                    allServices={services}
-                    groups={groups}
-                    preferences={preferences}
-                    t={t}
-                    searchQuery={searchQuery}
-                    onAdd={onAdd!}
-                    onOpen={onOpen!}
-                    onEdit={onEdit!}
-                    onAlias={onAlias!}
-                    onGroup={onGroup!}
-                    onOrganize={onOrganize!}
-                    onMonitoring={onMonitoring!}
-                    onConfirmRemove={setConfirm}
-                  />
-                );
-              case 'data':
-                return (
-                  <DataSection
-                    t={t}
-                    onExport={onExport!}
-                    onReset={onReset!}
-                    onImport={onImport!}
-                    onConfirmRemoveAll={() => setConfirm('all')}
-                  />
-                );
-              case 'about':
-                return <AboutSection t={t} />;
-              default:
-                return null;
-            }
-          })()}
-        </CollapsibleSection>
-      ))}
+      {nav
+        .filter((n) => activeSections.includes(n.id))
+        .map((n) => (
+          <SettingsPanel
+            key={n.id}
+            id={n.id}
+            title={t('key' in n && n.key ? n.key : `settings.${n.id}`)}
+            icon={n.icon}
+          >
+            {(() => {
+              switch (n.id) {
+                case 'appearance':
+                  return (
+                    <AppearanceSection
+                      preferences={preferences}
+                      t={t}
+                      onPreference={onPreference!}
+                    />
+                  );
+                case 'language':
+                  return (
+                    <LanguageSection preferences={preferences} t={t} onPreference={onPreference!} />
+                  );
+                case 'privacy':
+                  return (
+                    <PrivacySection preferences={preferences} t={t} onPreference={onPreference!} />
+                  );
+                case 'behavior':
+                  return (
+                    <BehaviorSection preferences={preferences} t={t} onPreference={onPreference!} />
+                  );
+                case 'groups':
+                  return (
+                    <GroupsSection
+                      groups={groups}
+                      t={t}
+                      onCreateGroup={onCreateGroup!}
+                      onRemoveGroup={onRemoveGroup!}
+                      searchQuery={searchQuery}
+                    />
+                  );
+                case 'services':
+                  return (
+                    <ServicesSection
+                      services={filteredServices}
+                      allServices={services}
+                      groups={groups}
+                      preferences={preferences}
+                      t={t}
+                      searchQuery={searchQuery}
+                      onAdd={onAdd!}
+                      onOpen={onOpen!}
+                      onEdit={onEdit!}
+                      onAlias={onAlias!}
+                      onGroup={onGroup!}
+                      onOrganize={onOrganize!}
+                      onMonitoring={onMonitoring!}
+                      onConfirmRemove={setConfirm}
+                    />
+                  );
+                case 'data':
+                  return (
+                    <DataSection
+                      t={t}
+                      onExport={onExport!}
+                      onReset={onReset!}
+                      onImport={onImport!}
+                      onConfirmRemoveAll={() => setConfirm('all')}
+                    />
+                  );
+                case 'about':
+                  return <AboutSection t={t} />;
+                default:
+                  return null;
+              }
+            })()}
+          </SettingsPanel>
+        ))}
     </div>
   );
 });
@@ -390,7 +384,7 @@ type SettingsViewProps = {
   onMonitoring?: (id: string, paused: boolean) => void;
   onCreateGroup?: (group: string) => void;
   onRemoveGroup?: (group: string) => void;
-  onImport?: (text: string) => boolean;
+  onImport?: (text: string) => Promise<boolean>;
   onExport?: () => void;
   onReset?: () => void;
 };
@@ -417,29 +411,36 @@ export default function SettingsView({
   onReset,
 }: SettingsViewProps) {
   const [confirm, setConfirm] = useState<string | null>(null);
-  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(nav.map((n) => [n.id, n.id === 'appearance']))
-  );
+  const [activeSection, setActiveSection] = useState('appearance');
   const [searchQuery, setSearchQuery] = useState('');
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [showShortcuts, setShowShortcuts] = useState(false);
-  const visibleExpandedSections = useMemo(() => {
-    if (!deferredSearchQuery.trim()) return expandedSections;
-    return { ...expandedSections, groups: true, services: true };
-  }, [deferredSearchQuery, expandedSections]);
+  const activeSections = useMemo(
+    () => (deferredSearchQuery.trim() ? ['groups', 'services'] : [activeSection]),
+    [activeSection, deferredSearchQuery]
+  );
 
   const hideAddresses = Boolean(preferences.hideAddresses);
 
-  const scrollTo = useCallback((id: string) => {
-    document.getElementById(`settings-panel-${id}`)?.scrollIntoView({
-      behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
-      block: 'start',
-    });
-    setExpandedSections((prev) => ({ ...prev, [id]: true }));
+  const selectSection = useCallback((id: string) => {
+    setActiveSection(id);
+    setSearchQuery('');
   }, []);
 
-  const toggleSection = useCallback((id: string) => {
-    setExpandedSections((prev) => ({ ...prev, [id]: !prev[id] }));
+  const scrollTo = useCallback(
+    (id: string) => {
+      selectSection(id);
+      document.getElementById('settings-sections')?.scrollIntoView({
+        behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        block: 'start',
+      });
+    },
+    [selectSection]
+  );
+
+  const handleSearchChange = useCallback((query: string) => {
+    setSearchQuery(query);
+    if (query.trim()) setActiveSection('services');
   }, []);
 
   const handleToggleHideAddresses = useCallback(
@@ -481,8 +482,12 @@ export default function SettingsView({
             s.typeLabel.toLowerCase().includes(q) ||
             s.group?.toLowerCase().includes(q)
         );
-    // Sort by group (ungrouped last) then by display name for stable organization.
+    // Keep monitored services first, then organize by group and display name.
     return [...base].sort((a, b) => {
+      const aPaused = a.monitoringPaused || a.health === 'paused';
+      const bPaused = b.monitoringPaused || b.health === 'paused';
+      if (aPaused !== bPaused) return aPaused ? 1 : -1;
+
       const ga = a.group?.trim().toLowerCase() ?? '';
       const gb = b.group?.trim().toLowerCase() ?? '';
       if (ga !== gb) {
@@ -495,11 +500,11 @@ export default function SettingsView({
   }, [services, deferredSearchQuery]);
 
   return (
-    <main className="bg-surface mx-auto flex w-full max-w-4xl min-w-0 flex-col gap-5 pb-6">
+    <main className="bg-surface mx-auto flex w-full max-w-6xl min-w-0 flex-col gap-5 pb-6">
       <SettingsHeader
         t={t}
         searchQuery={searchQuery}
-        onSearchChange={setSearchQuery}
+        onSearchChange={handleSearchChange}
         hideAddresses={hideAddresses}
         onToggleHideAddresses={handleToggleHideAddresses}
         onOpenShortcuts={handleOpenShortcuts}
@@ -508,36 +513,35 @@ export default function SettingsView({
         onConfirmAllRemove={handleConfirmAllRemove}
         scrollTo={scrollTo}
       />
-      <SettingsNavigation
-        t={t}
-        expandedSections={visibleExpandedSections}
-        onToggleSection={toggleSection}
-        scrollTo={scrollTo}
-      />
-      <SettingsSections
-        services={services}
-        filteredServices={filteredServices}
-        groups={groups}
-        preferences={preferences}
-        t={t}
-        searchQuery={searchQuery}
-        expandedSections={visibleExpandedSections}
-        onToggleSection={toggleSection}
-        onAdd={onAdd}
-        onOpen={onOpen}
-        onEdit={onEdit}
-        onAlias={onAlias}
-        onGroup={onGroup}
-        onOrganize={onOrganize}
-        onMonitoring={onMonitoring}
-        onCreateGroup={onCreateGroup}
-        onRemoveGroup={onRemoveGroup}
-        onExport={onExport}
-        onReset={onReset}
-        onImport={onImport}
-        onPreference={onPreference}
-        setConfirm={setConfirm}
-      />
+      <div
+        id="settings-sections"
+        className="grid min-w-0 scroll-mt-4 gap-4 lg:grid-cols-[13rem_minmax(0,1fr)] lg:items-start lg:gap-6"
+      >
+        <SettingsNavigation t={t} activeSection={activeSection} onSelectSection={selectSection} />
+        <SettingsSections
+          services={services}
+          filteredServices={filteredServices}
+          groups={groups}
+          preferences={preferences}
+          t={t}
+          searchQuery={searchQuery}
+          activeSections={activeSections}
+          onAdd={onAdd}
+          onOpen={onOpen}
+          onEdit={onEdit}
+          onAlias={onAlias}
+          onGroup={onGroup}
+          onOrganize={onOrganize}
+          onMonitoring={onMonitoring}
+          onCreateGroup={onCreateGroup}
+          onRemoveGroup={onRemoveGroup}
+          onExport={onExport}
+          onReset={onReset}
+          onImport={onImport}
+          onPreference={onPreference}
+          setConfirm={setConfirm}
+        />
+      </div>
       <SettingsDialogs
         confirm={confirm}
         services={services}

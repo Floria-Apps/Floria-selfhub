@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useColorMode } from '@/components/ui/providers/color-mode-provider';
 import { useM3Theme } from '@/components/ui/providers/m3-theme-provider';
@@ -6,25 +6,23 @@ import { useAppLifecycle } from '@/app/useAppLifecycle';
 
 import { META } from '@/services/registry';
 import { serviceDisplayName } from '@/lib/service';
-import { buildAvailabilitySeries } from '@/lib/history';
-import { buildConfig, copyText, parseConfig, serviceKey } from '@/lib/config';
 import { t, locale } from '@/lib/i18n';
 import { useServices } from '@/stores/services';
 import { useSnapshots } from '@/stores/snapshots';
-import { useServicesSnapshotMap } from '@/hooks/useServiceSnapshot';
 import { useTabs } from '@/stores/tabs';
 import { resolveThemeContrast, useUi } from '@/stores/ui';
-import { toServiceViewModel } from '@/views/shared/service-view-model';
 import { isServerMode } from '@/lib/transport';
 import { useAuth } from '@/stores/auth';
 import LoginScreen from '@/views/LoginScreen';
+import { useAppSettingsActions } from '@/app/useAppSettingsActions';
+import { useAppServiceData } from '@/app/useAppServiceData';
+import type { Service } from '@/views/shared/types';
 
 const HomeView = lazy(() => import('@/views/dashboard/HomeView'));
 const ServiceView = lazy(() => import('@/views/service/ServiceView'));
 const SettingsView = lazy(() => import('@/views/settings/SettingsView'));
 const ServiceModal = lazy(() => import('@/components/service/ServiceModal'));
 const RightPanel = lazy(() => import('@/components/service/RightPanel'));
-import type { Service } from '@/views/shared/types';
 import type { ServiceConfig } from '@/services/types';
 
 import Toolbar from '@/components/layout/Toolbar';
@@ -47,17 +45,14 @@ function AppShell() {
       startOnLogin: state.startOnLogin,
       hideAddresses: state.hideAddresses,
       showTips: state.showTips,
+      refreshSeconds: state.refreshSeconds,
       omniboxTick: state.omniboxTick,
       modalOpen: state.modalOpen,
       editingId: state.editingId,
       prefs: state.prefs,
-      applyPrefs: state.applyPrefs,
       openModal: state.openModal,
       closeModal: state.closeModal,
       showToast: state.showToast,
-      setLanguagePreference: state.setLanguagePreference,
-      setNotificationsEnabled: state.setNotificationsEnabled,
-      setStartOnLogin: state.setStartOnLogin,
       resetPrefs: state.resetPrefs,
     }))
   );
@@ -72,6 +67,7 @@ function AppShell() {
       updateAlias: state.updateAlias,
       updateOrganization: state.updateOrganization,
       setMonitoringPaused: state.setMonitoringPaused,
+      setAlertsEnabled: state.setAlertsEnabled,
       moveWithinGroup: state.moveWithinGroup,
       moveBefore: state.moveBefore,
       organize: state.organize,
@@ -110,44 +106,23 @@ function AppShell() {
       loadActions: state.loadActions,
     }))
   );
-  const rawSnapshotMap = useServicesSnapshotMap(services.list);
-  const snapshotMap = useMemo(() => {
-    const map = new Map(rawSnapshotMap);
-    for (const [id, state] of map) {
-      const persisted = snapshots.lastStates?.[id];
-      if (persisted && !state.data && !state.error) {
-        map.set(id, {
-          ...state,
-          persistedHealth: persisted.health,
-          persistedError: persisted.error,
-          persistedUpdatedAt: persisted.updatedAt,
-        });
-      }
-    }
-    // Also seed entries for services not yet in the map
-    for (const service of services.list) {
-      if (!map.has(service.id)) {
-        const persisted = snapshots.lastStates?.[service.id];
-        if (persisted) {
-          map.set(service.id, {
-            loading: true,
-            persistedHealth: persisted.health,
-            persistedError: persisted.error,
-            persistedUpdatedAt: persisted.updatedAt,
-          });
-        }
-      }
-    }
-    return map;
-  }, [rawSnapshotMap, snapshots.lastStates, services.list]);
+  const activeService = tabs.activeService;
+  const { list, focused, availability } = useAppServiceData({
+    services: services.list,
+    history: snapshots.history,
+    lastStates: snapshots.lastStates,
+    activeService: activeService ?? undefined,
+  });
   const { setMode } = useColorMode();
   const { updateTheme } = useM3Theme();
   const [prefersMoreContrast, setPrefersMoreContrast] = useState(
     () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-contrast: more)').matches
   );
+  const [mobileNavigationOpen, setMobileNavigationOpen] = useState(false);
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine
   );
+  const closeMobileNavigation = useCallback(() => setMobileNavigationOpen(false), []);
 
   useAppLifecycle();
 
@@ -197,35 +172,11 @@ function AppShell() {
     document.documentElement.lang = locale.value;
   }, [ui.languagePreference]);
 
-  const activeService = tabs.activeService;
-  const activeState = activeService ? snapshotMap.get(activeService.id) : undefined;
-  const list = useMemo(
-    () =>
-      services.list
-        .map((service) => toServiceViewModel(service, snapshotMap))
-        .filter((service): service is Service => !!service),
-    [services.list, snapshotMap]
-  );
-  const [currentHour, setCurrentHour] = useState(() => Math.floor(Date.now() / 3_600_000));
-  useEffect(() => {
-    const delay = 3_600_000 - (Date.now() % 3_600_000) + 1;
-    const timer = setTimeout(() => setCurrentHour(Math.floor(Date.now() / 3_600_000)), delay);
-    return () => clearTimeout(timer);
-  }, [currentHour]);
-  const availability = useMemo(
-    () =>
-      buildAvailabilitySeries(
-        services.list,
-        (id) => snapshots.history[id] ?? [],
-        currentHour * 3_600_000
-      ),
-    [services.list, snapshots.history, currentHour]
-  );
-  const focused = activeService ? toServiceViewModel(activeService, snapshotMap) : undefined;
   const tTranslate = useCallback(
     (key: string, params?: Record<string, string | number>) => t(key, params),
     []
   );
+  const settingsActions = useAppSettingsActions(tTranslate);
   const openAdd = useCallback(() => useUi.getState().openModal(null), []);
   const openService = useCallback((id: string) => useTabs.getState().openService(id), []);
   const refreshService = useCallback((id: string) => {
@@ -250,9 +201,24 @@ function AppShell() {
   const updateAlias = useCallback((id: string, alias: string) => {
     useServices.getState().updateAlias(id, alias);
   }, []);
-  const setMonitoring = useCallback((id: string, paused: boolean) => {
-    useServices.getState().setMonitoringPaused(id, paused);
-  }, []);
+  const setMonitoring = useCallback(
+    (id: string, paused: boolean) => {
+      void useServices
+        .getState()
+        .setMonitoringPaused(id, paused)
+        .catch(() => ui.showToast(t('settings.monitoringUpdateFailed'), 'error'));
+    },
+    [ui]
+  );
+  const setAlertsEnabled = useCallback(
+    (id: string, enabled: boolean) => {
+      void useServices
+        .getState()
+        .setAlertsEnabled(id, enabled)
+        .catch(() => ui.showToast(t('notification.preferenceUpdateFailed'), 'error'));
+    },
+    [ui]
+  );
 
   async function saveService(draft: Omit<ServiceConfig, 'id'>, existing?: ServiceConfig) {
     if (existing) {
@@ -271,7 +237,7 @@ function AppShell() {
 
   return (
     <>
-      <div className="bg-surface-container text-on-surface flex h-full min-h-0 flex-col gap-3 p-3">
+      <div className="bg-surface-container-lowest text-on-surface flex h-full min-h-0 flex-col gap-2 p-2">
         {!isOnline && (
           <div className="bg-warn-container text-on-warn-container rounded-2xl px-4 py-2 text-sm">
             {t('common.offline')}
@@ -280,39 +246,55 @@ function AppShell() {
         <Toolbar
           services={list}
           current={focused}
-          settings={tabs.isSettings}
+          pageTitle={
+            focused
+              ? focused.alias?.trim() || focused.name
+              : tabs.isSettings
+                ? t('settings.title')
+                : t('tab.home')
+          }
           hideAddresses={ui.hideAddresses}
           focusTick={ui.omniboxTick}
           canBack={tabs.canBack}
           canForward={tabs.canForward}
-          loading={
-            activeService
-              ? !!activeState?.loading
-              : services.list.some((service) => snapshotMap.get(service.id)?.loading)
-          }
+          navigationOpen={mobileNavigationOpen}
           panelOpen={tabs.panelOpen}
           t={tTranslate}
           onBack={() => tabs.back()}
           onForward={() => tabs.forward()}
-          onRefresh={() => (activeService ? void snapshots.refresh(activeService.id) : undefined)}
+          onToggleNavigation={() => setMobileNavigationOpen((open) => !open)}
           onOpenService={(id) => tabs.openService(id)}
           onAdd={openAdd}
           onNewTab={() => tabs.openNewTab()}
           onSettings={() => tabs.openSettings()}
           onTogglePanel={() => tabs.togglePanel()}
         />
-        <div className="flex min-h-0 min-w-0 flex-1 gap-3">
+        <div className="flex min-h-0 min-w-0 flex-1 gap-2">
           <TabSidebar
             tabs={tabs.tabs}
             services={list}
             groups={services.groups}
             activeId={tabs.activeId}
+            mobileOpen={mobileNavigationOpen}
             settings={tabs.isSettings}
             t={tTranslate}
-            onActivate={(id) => tabs.activate(id)}
-            onRemoveTab={(id) => tabs.close(id)}
-            onNewTab={() => tabs.openNewTab()}
-            onSettings={() => tabs.openSettings()}
+            onActivate={(id) => {
+              tabs.activate(id);
+              closeMobileNavigation();
+            }}
+            onRemoveTab={(id) => {
+              tabs.close(id);
+              closeMobileNavigation();
+            }}
+            onNewTab={() => {
+              tabs.openNewTab();
+              closeMobileNavigation();
+            }}
+            onSettings={() => {
+              tabs.openSettings();
+              closeMobileNavigation();
+            }}
+            onClose={closeMobileNavigation}
             onMoveService={(id, offset) => services.moveWithinGroup(id, offset)}
             onMoveServiceBefore={(id, targetId) => services.moveBefore(id, targetId)}
             onMoveTabBefore={(id, targetId) => tabs.moveBefore(id, targetId)}
@@ -326,7 +308,7 @@ function AppShell() {
             }}
           />
           <section
-            className="bg-surface min-h-0 min-w-0 flex-1 overflow-y-auto rounded-[28px] p-4 sm:p-6 lg:p-8"
+            className="bg-surface border-outline-variant/30 min-h-0 min-w-0 flex-1 overflow-y-auto rounded-2xl border p-4 sm:p-5 lg:p-6"
             role="tabpanel"
             tabIndex={0}
           >
@@ -367,38 +349,7 @@ function AppShell() {
                       }
                       ui.showToast(t('settings.resetDone'));
                     }}
-                    onPreference={(key, value) => {
-                      if (key === 'hideAddresses')
-                        useUi.setState({ hideAddresses: Boolean(value) });
-                      else if (key === 'showTips') useUi.setState({ showTips: Boolean(value) });
-                      else if (key === 'refreshSeconds')
-                        useUi.setState({ refreshSeconds: Number(value) });
-                      else if (key === 'historyRetention' && typeof value === 'string')
-                        useUi.setState({ historyRetention: value });
-                      else if (
-                        key === 'contrast' &&
-                        ['auto', 'standard', 'medium', 'high'].includes(String(value))
-                      )
-                        useUi.setState({ contrast: value as typeof ui.contrast });
-                      else if (key === 'dynamicColor' && typeof value === 'boolean')
-                        useUi.setState({ dynamicColor: value });
-                      else if (key === 'monochromeServiceIcons' && typeof value === 'boolean')
-                        useUi.setState({ monochromeServiceIcons: value });
-                      else if (
-                        key === 'seedColor' &&
-                        typeof value === 'string' &&
-                        /^#[0-9a-f]{6}$/i.test(value)
-                      )
-                        useUi.setState({ seedColor: value.toLowerCase() });
-                      else if (key === 'mode') useUi.setState({ mode: value as typeof ui.mode });
-                      else if (key === 'languagePreference')
-                        ui.setLanguagePreference(value as typeof ui.languagePreference);
-                      else if (key === 'closeToTray')
-                        useUi.setState({ closeToTray: Boolean(value) });
-                      else if (key === 'notificationsEnabled')
-                        void ui.setNotificationsEnabled(Boolean(value));
-                      else if (key === 'startOnLogin') void ui.setStartOnLogin(Boolean(value));
-                    }}
+                    onPreference={settingsActions.onPreference}
                     onAlias={(id, alias) => services.updateAlias(id, alias)}
                     onGroup={(id, group) =>
                       services.updateOrganization(id, {
@@ -415,34 +366,8 @@ function AppShell() {
                     onMonitoring={(id, paused) => services.setMonitoringPaused(id, paused)}
                     onCreateGroup={(name) => services.createGroup(name)}
                     onRemoveGroup={(name) => services.removeGroup(name)}
-                    onExport={async () => {
-                      const copied = await copyText(
-                        buildConfig(services.list, ui.prefs(), services.groups)
-                      );
-                      ui.showToast(
-                        copied ? t('settings.exportSuccess') : t('settings.exportFailed'),
-                        copied ? 'ok' : 'error'
-                      );
-                    }}
-                    onImport={(text) => {
-                      try {
-                        const imported = parseConfig(text);
-                        const existing = new Set(services.list.map(serviceKey));
-                        let added = 0;
-                        for (const service of imported.services) {
-                          if (existing.has(serviceKey(service))) continue;
-                          services.add(service);
-                          added += 1;
-                        }
-                        for (const group of imported.groups) services.createGroup(group);
-                        ui.applyPrefs(imported.prefs);
-                        ui.showToast(t('settings.importSuccess', { count: added }));
-                        return true;
-                      } catch {
-                        ui.showToast(t('settings.importInvalid'), 'error');
-                        return false;
-                      }
-                    }}
+                    onExport={settingsActions.onExport}
+                    onImport={settingsActions.onImport}
                     onReset={() => ui.resetPrefs()}
                   />
                 ) : (
@@ -452,6 +377,7 @@ function AppShell() {
                     ready={services.ready}
                     hideAddresses={ui.hideAddresses}
                     showTips={ui.showTips}
+                    refreshSeconds={ui.refreshSeconds}
                     availability={availability}
                     t={tTranslate}
                     onAdd={openAdd}
@@ -462,6 +388,7 @@ function AppShell() {
                     onOrganize={organizeService}
                     onAlias={updateAlias}
                     onMonitoring={setMonitoring}
+                    onAlertsToggle={setAlertsEnabled}
                   />
                 )}
               </Suspense>
