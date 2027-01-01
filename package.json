@@ -24,7 +24,7 @@
     "knip:report": "knip --exclude exports,types --reporter compact"
   },
   "dependencies": {
-    "@fontsource-variable/roboto-flex": "^5.3.0",
+    "@fontsource-variable/roboto-flex": "^6.0.1",
     "@iconify/react": "^6.0.4",
     "@tanstack/react-query": "^5.107.1",
     "@tanstack/react-virtual": "^3.14.28",
